@@ -126,11 +126,16 @@ function e2eKit(page, { config, navigator, outDir }) {
       return Number((await label.innerText()).match(/\d+/)[0]);
     },
     // Rows of the Alerts / Notifications / Tasks tab (first pages, newest first) that match `pattern`.
-    async inboxRows(tab, pattern, { pages = 3 } = {}) {
+    // `search`: text typed into the tab's own search box first, when it has one. The Tasks tab (28 Nov 2026 release) lists
+    // 600+ tasks sorted by status, oldest overdue first, so a task raised today is not on the first pages without it.
+    async inboxRows(tab, pattern, { pages = 3, search = null } = {}) {
       await openPage('/management-dashboard', 'Management Dashboard');
       const control = main.getByRole('button', { name: new RegExp(`^${tab}(\\s+\\d+\\+?)?$`) }).or(main.getByRole('tab', { name: new RegExp(`^${tab}`) })).last(); // the dashboard's "Urgent issues" strip also has an "Alerts <n>" pill above the tabs (23 Nov 2026 release)
       await control.click(); await settle(2500);
       await expect(main.getByText(new RegExp(`\\d+\\s+${tab}`, 'i')).first(), `${tab} list`).toBeVisible({ timeout: 20000 });
+      const box = main.getByPlaceholder(new RegExp(`^Search ${tab}`, 'i')).first();
+      const searched = search && await box.isVisible().catch(() => false);
+      if (searched) { await box.fill(search); await settle(2500); }
       const found = [];
       for (let p = 1; p <= pages; p += 1) {
         if (p > 1) {
@@ -142,6 +147,7 @@ function e2eKit(page, { config, navigator, outDir }) {
         found.push(...rows.filter(r => pattern.test(r)).map(text => ({ text, page: p })));
       }
       if (pages > 1) { const first = main.getByRole('button', { name: '1', exact: true }).last(); if (await first.isVisible().catch(() => false)) { await first.click(); await settle(800); } }
+      if (searched) { await box.fill(''); await settle(1000); }
       return found;
     },
 
@@ -266,9 +272,14 @@ function e2eKit(page, { config, navigator, outDir }) {
     async ensureSupplier({ name, email, subcontractor = false, tag }) {
       const existing = await kit.supplierRow(name);
       if (existing) return { created: false, ...existing.values };
+      // 28 Nov 2026 (probe): opening the form requests /api/project_user/supplier_users/; 0.2–0.8 s after that response the
+      // form resets every value typed so far (the response took 0.6–4.3 s, so a fixed wait was not enough – TC-05 failed).
+      // Typing starts only after that response and the reset that follows it.
+      const usersLoaded = page.waitForResponse(r => r.url().includes('/api/project_user/supplier_users/'), { timeout: 30000 }).catch(() => null);
       await button('Add Supplier').click();
       const f = page.locator('form').filter({ has: page.locator('input[name="supplierName"]') }).last();
       await expect(f).toBeVisible({ timeout: 10000 });
+      if (await usersLoaded) await page.waitForTimeout(1500);
       // The form re-renders (and clears typed values) shortly after it opens and again when "Is Sub-Contractor" is switched
       // (seen 11 Nov): settle first, switch the subcontractor box first, then fill and confirm every value stuck.
       await settle(1500);

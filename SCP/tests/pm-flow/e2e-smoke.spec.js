@@ -84,7 +84,7 @@ const S = {
   bulk: meta('TC-13', 'Procurement Log', 'Bulk Edit Spec Description: Confirm, then Roll Back validation', ['Procurement Log']),
   alert: meta('TC-14', 'Procurement Log', 'Create Procurement alert', ['Procurement Log']),
   entInbox: meta('TC-14B', 'Enterprise', 'Supplier Inbox lists the run delivery under Pending Pre-Shipping Checklists', ['Enterprise', 'Supplier Inbox']),
-  shipment: meta('TC-14C', 'International Shipments', 'Log an international shipment for the run submittal', ['Enterprise', 'Enterprise Shipments']),
+  shipment: meta('TC-14C', 'International Shipments', 'Log an international shipment on NeuralRays_Demo (submittal 32423498)', ['Enterprise', 'Enterprise Shipments']),
   supplierApproval: meta('TC-15', 'Supplier', 'Logout Project Admin, login Supplier, Supplier approval', ['Procurement Log']),
   subconApproval: meta('TC-16', 'Subcontractor', 'Logout Supplier, login Subcontractor, Subcontractor approval', ['Procurement Log']),
   delivery: meta('TC-17', 'Procurement Log', 'Logout Subcontractor, login Project Admin, complete deliveries', ['Procurement Log']),
@@ -935,18 +935,25 @@ test('SCP – End-to-end smoke', async ({ page }) => {
         const el = scope.getByText(new RegExp(`^${esc(label)}\\s*\\*?$`)).first().locator('xpath=following::*[self::input or self::textarea][1]');
         await el.fill(String(value));
       };
-      await scenario('shipment', ['submittal'], async s => {
-        await s.step(`Enterprise › Enterprise Shipments › "+ Log Shipment": Project ${config.projectName}, Submittal ${sub.number}, Manufacturer "Mfr ${RUN}", country "South Korea", Container # "C${RUN}", ports Busan → Chennai, "Log shipment" → toast "Shipment logged."`, async () => {
+      // 29 Nov 2026 (user): International Shipments does not load on heavy-data NRVC_Hall, so the shipment is logged on
+      // NeuralRays_Demo against its existing submittal 32423498 (one run-tagged shipment per run) and checked there. The
+      // Log Shipment form has its own Project field; only the International Shipments check switches the header project
+      // (not counted as a login selection in TC-25) and switches it back afterwards.
+      const SHIP = { project: process.env.SCP_SHIP_PROJECT || 'NeuralRays_Demo', site: process.env.SCP_SHIP_SITE || 'Location 1', submittal: process.env.SCP_SHIP_SUBMITTAL || '32423498' };
+      await scenario('shipment', ['login'], async s => {
+        await s.step(`Enterprise › Enterprise Shipments › "+ Log Shipment": Project ${SHIP.project}, Submittal ${SHIP.submittal}, Manufacturer "Mfr ${RUN}", country "South Korea", Container # "C${RUN}", ports Busan → Chennai, "Log shipment" → toast "Shipment logged."`, async () => {
           await k.menu('Enterprise Shipments', 'Enterprise').catch(() => null);
           if (!/\/enterprise-shipments/.test(page.url())) await page.goto('/enterprise-shipments', { waitUntil: 'domcontentloaded' });
           await k.settle(2500);
           await entMain.getByRole('button', { name: /Log Shipment/i }).first().click(); await k.settle(800);
           const dlg = page.locator('div.shadow-xl').filter({ has: page.getByRole('button', { name: 'Log shipment', exact: true }) }).last();
           const sels = dlg.locator('select');
-          await sels.nth(0).selectOption({ label: (await sels.nth(0).locator('option').allInnerTexts()).find(t => t.includes(config.projectName)) });
+          const project = (await sels.nth(0).locator('option').allInnerTexts()).find(t => t.trim() === SHIP.project) || (await sels.nth(0).locator('option').allInnerTexts()).find(t => t.includes(SHIP.project));
+          expect(project, `Project ${SHIP.project} not offered in Log Shipment`).toBeTruthy();
+          await sels.nth(0).selectOption({ label: project });
           await expect.poll(async () => sels.nth(1).locator('option').count(), { timeout: 60000 }).toBeGreaterThan(1);
-          const opt = (await sels.nth(1).locator('option').allInnerTexts()).find(t => t.startsWith(sub.number));
-          expect(opt, `Run submittal ${sub.number} not offered in Log Shipment`).toBeTruthy();
+          const opt = (await sels.nth(1).locator('option').allInnerTexts()).find(t => t.trim().startsWith(SHIP.submittal));
+          expect(opt, `Submittal ${SHIP.submittal} not offered in Log Shipment for ${SHIP.project}`).toBeTruthy();
           await sels.nth(1).selectOption({ label: opt });
           await fieldAfter(dlg, 'Manufacturer name', `Mfr ${RUN}`);
           await fieldAfter(dlg, 'Manufacturer country', 'South Korea');
@@ -954,22 +961,34 @@ test('SCP – End-to-end smoke', async ({ page }) => {
           await fieldAfter(dlg, 'Port of origin', 'Busan'); await fieldAfter(dlg, 'Port of destination', 'Chennai');
           await page.getByRole('button', { name: 'Log shipment', exact: true }).click();
           await expect(page.getByRole('status').filter({ hasText: 'Shipment logged.' }).first()).toBeVisible({ timeout: 15000 });
-          record('International Shipments', 'Shipment', sub.number, `Container C${RUN}`, 'Project Admin', 'Busan to Chennai');
+          s.observe(`${SHIP.project} · submittal "${opt.trim()}" · container C${RUN}`);
+          record('International Shipments', 'Shipment', `${SHIP.project} ${SHIP.submittal}`, `Container C${RUN}`, 'Project Admin', 'Busan to Chennai');
         }, { critical: true, evidence: true });
-        await s.step(`Enterprise Shipments: search "${sub.number}" → a row for the run submittal is listed`, async () => {
+        await s.step(`Enterprise Shipments: search "${SHIP.submittal}" → the run shipment (Mfr ${RUN}, ${SHIP.project}) is listed`, async () => {
           await page.goto('/enterprise-shipments', { waitUntil: 'domcontentloaded' }); await k.settle(2500);
-          await entMain.getByPlaceholder(/^Search submittal/).fill(sub.number); await k.settle(2000);
-          const row = entMain.locator('tbody tr').filter({ hasText: sub.number }).first();
+          await entMain.getByPlaceholder(/^Search submittal/).fill(SHIP.submittal); await k.settle(2000);
+          const row = entMain.locator('tbody tr').filter({ hasText: `Mfr ${RUN}` }).first();
           await expect(row).toBeVisible({ timeout: 30000 });
           s.observe((await row.innerText()).replace(/\s+/g, ' ').slice(0, 200));
         });
-        await s.step(`International Shipments (the list can need ~200 s): the run submittal ${sub.number} is listed`, async () => {
-          const started = Date.now();
-          await page.goto('/international-shipments', { waitUntil: 'domcontentloaded' });
-          await expect(page.getByText('Total International').first()).toBeVisible({ timeout: 360000 });
-          await expect.poll(async () => (await flatText()).includes(sub.number), { timeout: 60000 }).toBe(true);
-          s.observe(`Listed after ${Math.round((Date.now() - started) / 1000)} s`);
-        });
+        await s.step(`Header → ${SHIP.project} / ${SHIP.site}; International Shipments: search "C${RUN}" → the run shipment is listed for submittal ${SHIP.submittal}; header switched back to ${config.projectName} / ${SITE}`, async () => {
+          const { SiteSelectorPage } = require('../../pages/site-selector.page');
+          const sites = new SiteSelectorPage(page);
+          try {
+            await navigator.switchProject(SHIP.project); await sites.ensureSite(SHIP.site);
+            const started = Date.now();
+            await page.goto('/international-shipments', { waitUntil: 'domcontentloaded' });
+            await expect(page.getByText('Total International').first()).toBeVisible({ timeout: 120000 });
+            const box = entMain.getByPlaceholder(/^Search submittal/).first();
+            if (await box.isVisible().catch(() => false)) { await box.fill(`C${RUN}`); await k.settle(2000); }
+            await expect.poll(async () => { const t = await flatText(); return t.includes(`C${RUN}`) && t.includes(SHIP.submittal); }, { timeout: 60000, message: `Shipment C${RUN} for ${SHIP.submittal} on International Shipments (${SHIP.project})` }).toBe(true);
+            const row = entMain.locator('tbody tr').filter({ hasText: `C${RUN}` }).first();
+            s.observe(`Listed after ${Math.round((Date.now() - started) / 1000)} s: ${(await row.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 200)}`);
+          } finally {
+            await navigator.switchProject(config.projectName).catch(() => null);
+            await sites.ensureSite(SITE).catch(() => null);
+          }
+        }, { evidence: true });
       });
 
       // ================= TC-15 Supplier approval =================
@@ -1331,8 +1350,8 @@ test('SCP – End-to-end smoke', async ({ page }) => {
         const SERVER_DAY = ddmmyyyy(require('./support/pl-flow').poToday());
         if (SERVER_DAY !== TODAY) s.observe(`Server date ${SERVER_DAY} differs from the browser date ${TODAY}; items dated ${SERVER_DAY} count as today (SCP-DEF-074)`);
         const datedToday = text => text.includes(TODAY) || text.includes(SERVER_DAY);
-        const check = async (tab, pattern, label) => {
-          const rows = await kit.inboxRows(tab, pattern);
+        const check = async (tab, pattern, label, search = null) => {
+          const rows = await kit.inboxRows(tab, pattern, { search });
           s.observe(`${tab}: ${rows.length} match(es)${rows[0] ? ` – "${rows[0].text.slice(0, 170)}"` : ''}`);
           expect(rows.length, `${label} in ${tab}`).toBeGreaterThan(0);
           expect(datedToday(rows[0].text), `${label} dated today (${TODAY}${SERVER_DAY !== TODAY ? ` or server date ${SERVER_DAY}` : ''})`).toBe(true);
@@ -1355,8 +1374,10 @@ test('SCP – End-to-end smoke', async ({ page }) => {
           expect(rows.length).toBeGreaterThanOrEqual(M.length);
         });
         await s.step(`Tasks → "First delivery of ${M[0].name} received … submittal ${sub.number}" (new material), dated today, with a status`, async () => {
-          const rows = await check('Tasks', new RegExp(`First delivery of ${esc(M[0].name)} received[\\s\\S]*submittal ${NO}`, 'i'), 'First-delivery inspection task');
-          expect(rows[0].text).toMatch(/Created|Not Started|In Progress|Completed/);
+          // Searched by the material name (the list is sorted by status). Statuses since the 28 Nov 2026 release: Overdue /
+          // At risk / Open / Done (the FDI task is due the day it is raised, so it shows "Overdue" from the next day on).
+          const rows = await check('Tasks', new RegExp(`First delivery of ${esc(M[0].name)} received[\\s\\S]*submittal ${NO}`, 'i'), 'First-delivery inspection task', M[0].name);
+          expect(rows[0].text).toMatch(/Overdue|At risk|Open|Done|Created|Not Started|In Progress|Completed/);
         }, { evidence: true });
         await s.step(`Alerts → the TC-14 rule "${R.alert?.message || ''}" (condition ${ALERT_CONDITION} ${ALERT_VALUE} not met) is not in the Alerts list`, async () => {
           const rows = await kit.inboxRows('Alerts', new RegExp(esc(R.alert?.message || 'no-alert-rule'), 'i'), { pages: 2 });
@@ -1364,7 +1385,7 @@ test('SCP – End-to-end smoke', async ({ page }) => {
           expect(rows.length).toBe(0);
         });
         await s.step(`Tasks → no first-delivery task expected for ${M[1].name} (not its first delivery) → recorded`, async () => {
-          const rows = await kit.inboxRows('Tasks', new RegExp(`First delivery of ${esc(M[1].name)} received[\\s\\S]*submittal ${NO}`, 'i'));
+          const rows = await kit.inboxRows('Tasks', new RegExp(`First delivery of ${esc(M[1].name)} received[\\s\\S]*submittal ${NO}`, 'i'), { search: M[1].name });
           s.observe(rows.length ? `Unexpected: ${rows[0].text.slice(0, 160)}` : 'None – as expected');
           expect(rows.length).toBe(0);
         }, { optional: true });
@@ -1500,10 +1521,12 @@ test('SCP – End-to-end smoke', async ({ page }) => {
           // A re-selection is only legitimate when the header did NOT show the target (cleared / changed by the app).
           expect(checks.filter(c => /selected successfully/.test(c.outcome) && c.found && norm(c.found).includes(norm(SITE))).length, 'Same location selected again although already active').toBe(0);
         });
-        await s.step('Location never cleared/changed by the application after selection (0 re-selections needed)', async () => {
+        // 29 Nov 2026 (user): the header location changing after a selection/reload is expected, not a defect – pages do not
+        // reload their data from the selection (the previous Inventory page worked the same way). SCP-DEF-058 withdrawn: the
+        // re-selections are recorded for the report only; step 03 above still fails when a location cannot be selected.
+        await s.step('Location changes by the application after selection → recorded (expected behaviour, not a defect)', async () => {
           const changed = v2.siteChecks.filter(c => /selected successfully/.test(c.outcome) && !/^Login/.test(c.at));
-          s.observe(changed.length ? changed.map(c => `${c.at}: header showed "${c.found}"`).join(' · ') : 'Location stayed on the selected value');
-          expect(changed.length, 'The application reset the header location').toBe(0);
+          s.observe(changed.length ? `${changed.length} re-selection(s): ${changed.map(c => `${c.at}: header showed "${c.found}"`).join(' · ')}` : 'Location stayed on the selected value');
         }, { optional: true });
         await s.step('Execution report → e2e-report.html exists; every executed step has an ID, status, duration and a screenshot', async () => {
           flush();

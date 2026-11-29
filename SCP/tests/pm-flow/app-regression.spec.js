@@ -186,9 +186,12 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
     // app works (user, 13 Nov). Same handling as the E2E kit: let the form settle, switch the box first, type each value
     // once, confirm none was cleared, then Save once. A subcontractor also needs "Trade / Discipline".
     const supplierForm = async (name, { sub = false, email = `${RUN.toLowerCase()}@yopmail.com` } = {}) => {
+      // 28 Nov 2026: the reset follows the form's /api/project_user/supplier_users/ response (0.6–4.3 s), see e2e-kit ensureSupplier.
+      const usersLoaded = page.waitForResponse(r => r.url().includes('/api/project_user/supplier_users/'), { timeout: 30000 }).catch(() => null);
       await btn('Add Supplier').click();
       const f = page.locator('form').filter({ has: page.locator('input[name="supplierName"]') }).last();
       await expect(f).toBeVisible({ timeout: 10000 });
+      if (await usersLoaded) await page.waitForTimeout(1500);
       await k.settle(1500);
       const box = f.locator('input[name="isSubcontractor"]');
       if (sub) {

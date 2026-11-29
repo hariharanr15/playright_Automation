@@ -7,6 +7,7 @@ const zlib = require('zlib');
 const { test, expect } = require('@playwright/test');
 const { runPmSuite } = require('./support/pm-flow');
 const { plKit, MATERIAL, SUPPLIER } = require('./support/pl-flow');
+const { projectDateFormat, finishImportUpload, DEFAULT_FORMAT } = require('./support/date-format');
 
 const SUITE = 'Procurement Log Regression 2';
 const MODULE = 'Procurement Log';
@@ -384,7 +385,7 @@ test('Procurement Log – regression part 2', async ({ page, browserName }) => {
         const chooser = page.waitForEvent('filechooser');
         await page.getByText('Import Submittal', { exact: true }).click();
         await (await chooser).setFiles(file);
-        await page.getByRole('button', { name: 'Upload', exact: true }).click();
+        s.observe(await finishImportUpload(page, { format: (await projectDateFormat(page)) || DEFAULT_FORMAT }));
         await k.toast('All rows failed validation, missing fields, or invalid data types.');
       });
     });
@@ -397,7 +398,7 @@ test('Procurement Log – regression part 2', async ({ page, browserName }) => {
         const chooser = page.waitForEvent('filechooser');
         await page.getByText('Import Submittal', { exact: true }).click();
         await (await chooser).setFiles(file);
-        await page.getByRole('button', { name: 'Upload', exact: true }).click();
+        s.observe(await finishImportUpload(page, { format: (await projectDateFormat(page)) || DEFAULT_FORMAT }));
         await k.settle(3000);
         const msgs = await page.getByRole('status').allTextContents();
         s.observe(`Messages after upload: ${msgs.join(' | ') || 'none'}`);

@@ -1982,7 +1982,7 @@
   "title": "Import a submittal from Excel",
   "description": "Checks that a submittal can be imported from an Excel file with Source 'Manual'.",
   "steps": [
-   "Click 'Import', then 'Import Submittal'; choose a prepared Excel file with one test submittal (Source 'Manual'), click 'Upload', then search for it."
+   "Click 'Import', then 'Import Submittal'; choose a prepared Excel file with one test submittal (Source 'Manual'), click 'Continue' in 'Confirm date format' after checking the selected format is the project's Date Format (Configuration Options), then 'Upload' if it is still shown, then search for it."
   ],
   "expected": [
    "Exactly 1 imported item is found."
@@ -1993,7 +1993,7 @@
   "title": "Import with empty Source column is rejected",
   "description": "Checks that a submittal import file missing the Source value is rejected as a whole.",
   "steps": [
-   "Click 'Import', then 'Import Submittal'; choose a prepared Excel file whose Source column is empty and click 'Upload'."
+   "Click 'Import', then 'Import Submittal'; choose a prepared Excel file whose Source column is empty and click 'Continue' in 'Confirm date format' after checking the selected format is the project's Date Format (Configuration Options), then 'Upload' if it is still shown."
   ],
   "expected": [
    "The message 'All rows failed validation, missing fields, or invalid data types.' appears."
@@ -2004,7 +2004,7 @@
   "title": "Import of a duplicate submittal is rejected",
   "description": "Checks that importing a submittal with an existing Submittal No and material is refused.",
   "steps": [
-   "Click 'Import', then 'Import Submittal'; upload a file with one row reusing an imported submittal number and '43 Inches', click 'Upload', then search for it."
+   "Click 'Import', then 'Import Submittal'; upload a file with one row reusing an imported submittal number and '43 Inches', click 'Continue' in 'Confirm date format' after checking the selected format is the project's Date Format (Configuration Options), then 'Upload' if it is still shown, then search for it."
   ],
   "expected": [
    "No duplicate row is created (0 rows found)."
@@ -2015,7 +2015,7 @@
   "title": "Import two submittals",
   "description": "Checks that a submittal import file with two rows creates both submittals.",
   "steps": [
-   "Click 'Import', then 'Import Submittal'; upload an Excel file with two test submittals (material '43 Inches', supplier 'LG') and click 'Upload', then search for them."
+   "Click 'Import', then 'Import Submittal'; upload an Excel file with two test submittals (material '43 Inches', supplier 'LG') and click 'Continue' in 'Confirm date format' after checking the selected format is the project's Date Format (Configuration Options), then 'Upload' if it is still shown, then search for them."
   ],
   "expected": [
    "Both imported submittals are found (2 rows)."
@@ -2026,7 +2026,7 @@
   "title": "Import a component",
   "description": "Checks that a component can be imported for an existing submittal.",
   "steps": [
-   "Click 'Import', then 'Import Component'; upload a row for an imported test submittal ('43 Inches', quantity 5, status 'Not Ordered', required in 40 days) and click 'Upload'."
+   "Click 'Import', then 'Import Component'; upload a row for an imported test submittal ('43 Inches', quantity 5, status 'Not Ordered', required in 40 days, written in the project's date format) and click 'Continue' in 'Confirm date format' after checking the selected format is the project's Date Format (Configuration Options), then 'Upload' if it is still shown."
   ],
   "expected": [
    "The submittal shows Status 'Not Ordered'."
@@ -2037,7 +2037,7 @@
   "title": "Component import for an unknown submittal fails",
   "description": "Checks that a component cannot be imported for a submittal that does not exist.",
   "steps": [
-   "Click 'Import', then 'Import Component'; upload a row for a submittal number that does not exist and click 'Upload'."
+   "Click 'Import', then 'Import Component'; upload a row for a submittal number that does not exist and click 'Continue' in 'Confirm date format' after checking the selected format is the project's Date Format (Configuration Options), then 'Upload' if it is still shown."
   ],
   "expected": [
    "No 'All 1 components uploaded successfully' message appears."
@@ -7268,17 +7268,17 @@
   "actual": "As expected. 1 submittal with 2 deliveries was pending a checklist."
  },
  "TC-14C": {
-  "title": "Log an international shipment for the run submittal",
-  "description": "Checks that a shipment can be logged for the run submittal in Enterprise Shipments and then appears in both shipment lists.",
+  "title": "Log an international shipment on NeuralRays_Demo (submittal 32423498)",
+  "description": "Checks that a shipment can be logged in Enterprise Shipments and then appears in both shipment lists. It uses project NeuralRays_Demo and its existing submittal 32423498, because International Shipments does not load on the heavy-data project NRVC_Hall (decision of 29 Nov 2026).",
   "steps": [
-   "Open Enterprise > Enterprise Shipments, click '+ Log Shipment', choose project NRVC_Hall and the run submittal, enter manufacturer, country South Korea, container number and ports Busan to Chennai, then click 'Log shipment'.",
-   "Search the run submittal in Enterprise Shipments.",
-   "Open International Shipments and wait for the list to load."
+   "Open Enterprise > Enterprise Shipments, click '+ Log Shipment', choose project NeuralRays_Demo and submittal 32423498, enter a run-tagged manufacturer, country South Korea, container number and ports Busan to Chennai, then click 'Log shipment'.",
+   "Search submittal 32423498 in Enterprise Shipments.",
+   "Switch the page header to NeuralRays_Demo / Location 1, open International Shipments and search the run container number; then switch the header back to NRVC_Hall."
   ],
   "expected": [
    "A message 'Shipment logged.' appears.",
-   "A row for the run submittal is listed.",
-   "The run submittal is listed."
+   "The run shipment is listed.",
+   "The run shipment is listed for submittal 32423498."
   ],
   "actual": "As expected. International Shipments needed about 247 seconds to show its list."
  },

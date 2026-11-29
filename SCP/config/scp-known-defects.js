@@ -254,12 +254,9 @@ const KNOWN_DEFECTS = [
     title: 'Export is the balance list (INV-R2)',
     signature: /^Export is the activity log, not the balance list/,
     summary: 'Inventory Management "Export" downloads the activity log (Inventory Activity ID, Action, From/To Location, Action Quantity, …) instead of the stock balance list (Material ID, Material Name, Inventory). Rule INV-R2 is confirmed. OBS-INV-8.' },
-  { id: 'SCP-DEF-058', recordedOn: '2026-11-21', modules: ['Inventory Management'], scenarioIds: ['INV-REG-23', 'TC-25'], reportNotReproduced: true,
-    confirmation: 'pending',
-    title: /Site isolation|Detailed execution report generated/,
-    // TC-25 (E2E smoke) counts the same behaviour across the whole flow (20 Nov 2026: 2 resets).
-    signature: /^(Header site reverts after a reload|The application reset the header location)/,
-    summary: 'PENDING TEAM CONFIRMATION. After choosing another site in the header and reloading, the header shows a different site (chose Site T2 Pmr2-2611011614, after reload Site T2 Pmr2-2611201108). Site isolation of locations itself works. OBS-INV-12.' },
+  // SCP-DEF-058 (header site/location changes after a selection or reload; INV-REG-23, TC-25.04) WITHDRAWN on 29 Nov 2026:
+  // the user confirmed this is expected – pages do not reload their data from the selection, and the previous Inventory
+  // page worked the same way. TC-25.04 now only records the re-selections.
   // 21 Nov 2026, Phase 1 of the gap analysis: confirmed rules that fail with no defect logged (gap report X10/X11).
   { id: 'SCP-DEF-059', recordedOn: '2026-11-21', modules: ['Project Management'], scenarioIds: ['PM-REG-SYS-05'], reportNotReproduced: true,
     title: 'System Messages: Ends before Starts',
@@ -439,6 +436,10 @@ const KNOWN_DEFECTS = [
     title: 'Emissions Report Export CSV has no data rows',
     signature: /^CSV has no data rows although shipments are listed/,
     summary: 'PENDING TEAM CONFIRMATION. Analytics > Emissions Report: 76 shipments are listed, but Export CSV (Emissions_Report_<date>.csv) holds only the header row; the export is per transport leg and the listed shipments have no legs. Expected: a row for each listed shipment. Re-checked 23 Nov 2026.' },
+  { id: 'SCP-DEF-095', recordedOn: '2026-11-29', modules: ['Analytics'], scenarioIds: ['ANV-AGG-10'], reportNotReproduced: true,
+    title: 'Values are shown in the project currency',
+    signature: /^Project currency is [A-Z]{3} but VALUE DELIVERED shows/,
+    summary: 'Analytics > Aggregate Stats: the project currency is INR ("INR - Indian Rupees" in the header) but VALUE DELIVERED shows "$3,734,161" (rule R58: values use the project currency). Seen in the 28 Nov 2026 full regression; the user confirmed on 29 Nov 2026 that the currency issues are valid defects.' },
 ];
 
 

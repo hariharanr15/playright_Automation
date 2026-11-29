@@ -8,6 +8,7 @@ const { test, expect } = require('@playwright/test');
 const { runPmSuite } = require('./support/pm-flow');
 const { plKit, poToday, MATERIAL, SUPPLIER } = require('./support/pl-flow');
 const { writePdf, writeXlsx, readXlsxRows } = require('./support/pl-files');
+const { formatDate, projectDateFormat, finishImportUpload, DEFAULT_FORMAT } = require('./support/date-format');
 const { InventoryManagementPage } = require('../../pages/inventory-management/inventory-management.page');
 const { SiteSelectorPage } = require('../../pages/site-selector.page');
 
@@ -720,15 +721,18 @@ test('Procurement Log – regression part 3', async ({ page, browserName }) => {
     });
 
     // ---------- 8. Import / export ----------
+    // `rows` may be a function of the project date format (Configuration Options › Date Format): dates in the file are
+    // written in that format and the "Confirm date format" dialog is answered with it (support/date-format.js).
     const importFile = async (kind, rows, name) => {
       await fresh();
-      const file = path.join(tmp, `${RUN}-${name}.xlsx`); writeXlsx(file, rows);
+      const fmt = (await projectDateFormat(page)) || DEFAULT_FORMAT;
+      const file = path.join(tmp, `${RUN}-${name}.xlsx`); writeXlsx(file, typeof rows === 'function' ? rows(fmt) : rows);
       await btn('Import').click();
       const chooser = page.waitForEvent('filechooser');
       await page.getByText(kind, { exact: true }).click();
       await (await chooser).setFiles(file);
-      await page.getByRole('button', { name: 'Upload', exact: true }).click(); await k.settle(3000);
-      return page.getByRole('status').allTextContents();
+      const how = await finishImportUpload(page, { format: fmt }); await k.settle(3000);
+      return [how, ...(await page.getByRole('status').allTextContents())];
     };
     const pad = r => [...r, ...Array(HEAD.length - r.length).fill('')].map((v, i) => HEAD[i] === 'Spec Section No' && v === '' ? `${RUN}-SPEC-I` : v);
     await run.scenario(meta('PL-REG-IMP-07', 'Template columns follow the log configuration', 'Integration'), async s => {
@@ -757,7 +761,7 @@ test('Procurement Log – regression part 3', async ({ page, browserName }) => {
     });
     await run.scenario(meta('PL-REG-IMP-05', 'Import a component', 'Positive'), async s => {
       await s.step(`"Import" › "Import Component": upload row for ${RUN}-SUB-I1 (${MATERIAL}, QTY 5, "Not Ordered", +40 days), "Upload" → "${RUN} import 1" shows Status "Not Ordered"`, async () => {
-        const msgs = await importFile('Import Component', [COMP_HEAD, [iso(plusDays(40)), MATERIAL, 5, 'Not Ordered', '', '', `${RUN}-SUB-I1`]], 'comp');
+        const msgs = await importFile('Import Component', fmt => [COMP_HEAD, [formatDate(plusDays(40), fmt), MATERIAL, 5, 'Not Ordered', '', '', `${RUN}-SUB-I1`]], 'comp');
         s.observe(msgs.join(' | '));
         await k.search(`${RUN}-SUB-I1`);
         await expect.poll(async () => cell(row({ description: `${RUN} import 1` }), 'Status'), { timeout: 20000 }).toBe('Not Ordered');
@@ -765,7 +769,7 @@ test('Procurement Log – regression part 3', async ({ page, browserName }) => {
     });
     await run.scenario(meta('PL-REG-IMP-06', 'Import a component for an unknown submittal fails', 'Negative'), async s => {
       await s.step(`"Import" › "Import Component": upload row for unknown submittal ${RUN}-NO-SUCH, "Upload" → no "All 1 components uploaded successfully" message`, async () => {
-        const msgs = await importFile('Import Component', [COMP_HEAD, [iso(plusDays(40)), MATERIAL, 5, 'Not Ordered', '', '', `${RUN}-NO-SUCH`]], 'comp-bad');
+        const msgs = await importFile('Import Component', fmt => [COMP_HEAD, [formatDate(plusDays(40), fmt), MATERIAL, 5, 'Not Ordered', '', '', `${RUN}-NO-SUCH`]], 'comp-bad');
         s.observe(msgs.join(' | '));
         expect(msgs.join(' ')).not.toMatch(/All 1 components uploaded successfully/);
       });
