@@ -36,6 +36,10 @@ const SUITES = [
   { suite: 'fdi-settings', npm: 'fdi-settings', title: 'FDI settings → inspection form' },
   { suite: 'cfg-live', npm: 'cfg-live', title: 'Configuration Options live effects (Pre-Shipping, GRN, alert batch)' },
   { suite: 'roles', npm: 'roles', title: 'Role-based access (read-only)' },
+  // Added 2 Dec 2026: only the column-order case of pm-decisions (approved 22 Nov 2026; the original order is restored at
+  // the end). Its delete cases (MM-11, SITE-07) stay out of the regular run.
+  { suite: 'pm-decisions', key: 'plc-order', npm: 'pm-decisions', title: 'Procurement Log Configuration column order (PM-REG-PLC-06)',
+    only: 'PMD-SETUP,PM-REG-PLC-06' },
   { suite: 'ana-ent', npm: 'ana-ent', title: 'Analytics and Enterprise validation' },
   { suite: 'p1', npm: 'p1', title: 'P1 redesign regression (Dashboard urgent issues, PL views, User Management, Supplier List)' },
   { suite: 'p2', npm: 'p2', title: 'P2 modules regression (Documents, EPD Tracker, Shipments, Aggregate Stats)' },

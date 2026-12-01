@@ -10,7 +10,12 @@ const PM = 'Project Management';
 // into Project Settings / Materials / Inventory Settings / Imports / Integrations and "Site Details" is listed as
 // "Sites & Storage". Staging of 24 Nov 2026: PreShipping Checklist is back under Project Settings (while the project's
 // Pre-Shipping Checklist option is On); NCRs, Inventory Rebuild and Excel Import are new entries.
+// Staging of 1 Dec 2026: new group "Shared Settings" (Emissions Configuration, Shipping Transit Times) and
+// "Delivery Management" as the first Integrations entry.
 const MENU = {
+  'Emissions Configuration': { route: 'emissions-configuration', groups: [PM, 'Shared Settings'] },
+  'Shipping Transit Times': { route: 'shipping-transit-times', groups: [PM, 'Shared Settings'] },
+  'Delivery Management': { route: 'delivery-management', groups: [PM, 'Integrations'] },
   'Booking Integration': { route: 'booking-integration', groups: [PM, 'Integrations'] },
   'TheLink Integration': { route: 'thelink-integration', groups: [PM, 'Integrations'] },
   'XER Import': { route: 'xer-import', groups: [PM, 'Integrations'] },

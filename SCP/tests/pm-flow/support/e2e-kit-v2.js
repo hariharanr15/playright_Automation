@@ -47,6 +47,8 @@ function e2eKitV2(page, { kit, navigator, outDir, config, site }) {
       await expect(page).toHaveURL(/\/procurement-log/);
     }
     await v2.keepSite('Procurement Log listing');
+    // A Status filter left on by a case that stopped early (TC-11, 1 Dec 2026) hides the run submittals from later cases.
+    if (v2.statusApplied) await v2.clearStatusFilter(v2.statusApplied).catch(() => null);
     const box = page.getByRole('textbox', { name: 'Search submittals…' });
     if (await box.inputValue().catch(() => '')) { await box.fill(''); await box.press('Enter'); }
     await expect.poll(k.count, { timeout: 30000, message: 'Procurement Log item count' }).toBeGreaterThan(0); await settle(800);
@@ -186,14 +188,21 @@ function e2eKitV2(page, { kit, navigator, outDir, config, site }) {
       await listbox().getByRole('option', { name: status, exact: true }).click();
       await page.keyboard.press('Escape'); await settle(1500);
       await expect(main.getByRole('button', { name: /^Status1/ }), 'Status filter applied').toBeVisible({ timeout: 10000 });
+      v2.statusApplied = status;
       const i = await columnOf('Status');
-      const values = await k.rows().evaluateAll((rs, idx) => rs.map(r => (r.cells[idx]?.innerText || '').trim()), i);
+      const read = () => k.rows().evaluateAll((rs, idx) => rs.map(r => (r.cells[idx]?.innerText || '').trim()), i);
+      // Staging of 1 Dec 2026: the filtered list can take well over the settle time to load (the unfiltered rows stay on
+      // screen meanwhile), so wait until the rows follow the filter; whatever is listed after 90 s is returned as is.
+      await expect.poll(async () => (await read()).every(v => v === status), { timeout: 90000, intervals: [1000, 2000, 3000] }).toBe(true).catch(() => null);
+      await settle(1000);
+      const values = await read();
       return { count: await k.count(), values };
     },
     async clearStatusFilter(status) {
       const b = main.getByRole('button', { name: /^Status1/ });
-      if (!(await b.isVisible().catch(() => false))) return;
+      if (!(await b.isVisible().catch(() => false))) { v2.statusApplied = null; return; }
       await b.click(); await listbox().getByRole('option', { name: status, exact: true }).click(); await page.keyboard.press('Escape'); await settle(1000);
+      v2.statusApplied = null;
     },
     async exportLog() {
       const [file] = await Promise.all([page.waitForEvent('download', { timeout: 60000 }), main.getByRole('button', { name: 'Export', exact: true }).click()]);

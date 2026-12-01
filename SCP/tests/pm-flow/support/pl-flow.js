@@ -214,9 +214,23 @@ function plKit(page) {
     // From the component view back to its submittal with the panel's back arrow (the unlabeled button before the
     // "<submittal> › Component" breadcrumb), or browser Back. No reload: a reload resets the header site (OBS-INV-12).
     async backToSubmittal() {
-      if (!/[?&]schedule=/.test(page.url())) return;
+      // The L3 component drawer can stay on screen after the URL has dropped "schedule=" (seen 1 Dec 2026, it then
+      // covers the submittal's row menus): step back while the drawer still shows level L3 (the submittal is L2 and stays open).
+      const drawer = page.locator('div.fixed.inset-0').filter({ visible: true }).filter({ has: page.getByRole('button', { name: /Back one level/ }) })
+        .filter({ has: page.getByText('L3', { exact: true }) });
+      if (!/[?&]schedule=/.test(page.url())) {
+        for (let i = 0; i < 2 && await drawer.last().isVisible().catch(() => false); i++) {
+          await drawer.last().getByRole('button', { name: /Back one level/ }).last().click().catch(() => null);
+          await settle(1000);
+        }
+        return;
+      }
+      // Staging of 1 Dec 2026: the component opens as level L3 of a stacked drawer; "‹ Back one level" returns to the
+      // submittal (L2). The old breadcrumb's preceding button no longer goes back.
+      const level = page.getByRole('button', { name: /Back one level/ }).filter({ visible: true }).last();
       const back = page.getByText(/› Component$/).filter({ visible: true }).last().locator('xpath=preceding::button[1]');
-      if (await back.isVisible().catch(() => false)) await back.click(); else await page.goBack();
+      if (await level.isVisible().catch(() => false)) await level.click();
+      else if (await back.isVisible().catch(() => false)) await back.click(); else await page.goBack();
       if (/[?&]schedule=/.test(page.url())) await expect(page).not.toHaveURL(/[?&]schedule=/, { timeout: 10000 }).catch(() => page.goBack());
       await kit.componentsLoaded();
     },

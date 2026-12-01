@@ -709,7 +709,10 @@ test('Procurement Log – regression part 3', async ({ page, browserName }) => {
         // The alert drawer can still cover the left menu: fall back to the route.
         await page.keyboard.press('Escape');
         await k.menu('Management Dashboard').catch(() => page.goto('/management-dashboard', { waitUntil: 'domcontentloaded' })); await k.settle(3000);
-        await k.main.getByRole('button', { name: /^Alerts(\s+\d+\+?)?$/ }).first().click(); await k.settle(2500);
+        // The dashboard came up blank once (1 Dec 2026): reload until its "Alerts" section button shows (max 2 reloads).
+        const alertsTab = k.main.getByRole('button', { name: /^Alerts(\s+\d+\+?)?$/ }).first();
+        for (let i = 0; i < 2 && !(await alertsTab.waitFor({ timeout: 10000 }).then(() => true, () => false)); i++) { await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(4000); }
+        await alertsTab.click(); await k.settle(2500);
         const found = [];
         for (let p = 1; p <= 3 && !found.length; p++) {
           if (p > 1) { const next = k.main.getByRole('button', { name: String(p), exact: true }).last(); if (!(await next.isVisible().catch(() => false))) break; await next.click(); await k.settle(1500); }

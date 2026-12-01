@@ -694,7 +694,51 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
         expect(await byName(cancelRow.material_name), 'nothing imported').toHaveLength(0);
       });
     });
-    run.skip(meta('T508-14', M508, 'Cancel upload rolls back', 'Negative'), 'The "Cancel upload" control at the decision step is not exposed as a button to the tests (22 Nov 2026); needs a locator for it');
+    // T508-14 (automated 2 Dec 2026): "Cancel upload" is a button at the decision step; it asks "Cancel this upload?" with
+    // "Yes, cancel upload" / "Keep going" and ends with "Upload cancelled. No changes were saved."
+    const cancelOnly = { category: `Cat508x ${RUN}`, uom: 'pieces', material_name: `Mat508 Cancelled ${RUN}` };
+    if (!data.template) run.skip(meta('T508-14', M508, 'Cancel upload rolls back', 'Negative'), 'No upload template (T508-01 did not complete)');
+    else await run.scenario(meta('T508-14', M508, 'Cancel upload rolls back', 'Negative'), async s => {
+      const dlg = () => layers().filter({ hasText: /Material bulk upload/i }).last();
+      try {
+        await s.step(`Upload a one-row file (new category "${cancelOnly.category}", material "${cancelOnly.material_name}") → decision step "Waiting for your input"`, async () => {
+          const file = writeUpload({ template: data.template, sheet: 'Materials', output: path.join(outDir, 'uploads', `tkt-508-cancelled-${RUN}.xlsx`), rows: [cancelOnly] });
+          await navigator.open('Material Master');
+          await ui.click(ui.button('Upload'), 'Upload');
+          const chooser = page.waitForEvent('filechooser', { timeout: 15000 });
+          await page.getByText('Upload File', { exact: true }).last().click();
+          await (await chooser).setFiles(file);
+          const conf = layers().filter({ hasText: 'Upload Confirmation' }).last();
+          if (await conf.isVisible({ timeout: 5000 }).catch(() => false)) await conf.getByRole('button', { name: 'Upload', exact: true }).click();
+          await expect(atDecision()).toBeVisible({ timeout: 180000 });
+        }, { critical: true });
+        await s.step('"Cancel upload" → "Cancel this upload?" asked; "Keep going" → still at the decision step', async () => {
+          await dlg().getByRole('button', { name: 'Cancel upload', exact: true }).click();
+          await expect(dlg()).toContainText('Cancel this upload?');
+          await dlg().getByRole('button', { name: 'Keep going', exact: true }).click();
+          await expect(dlg().getByRole('button', { name: 'Yes, cancel upload', exact: true })).toHaveCount(0);
+          await expect(atDecision()).toBeVisible();
+        });
+        await s.step('"Cancel upload" › "Yes, cancel upload" → "Upload cancelled. No changes were saved."; Close', async () => {
+          await dlg().getByRole('button', { name: 'Cancel upload', exact: true }).click();
+          await dlg().getByRole('button', { name: 'Yes, cancel upload', exact: true }).click();
+          await expect(dlg()).toContainText('Upload cancelled. No changes were saved.', { timeout: 60000 });
+          s.observe((await dlg().innerText()).replace(/\s+/g, ' ').slice(0, 300));
+          await dlg().getByRole('button', { name: 'Close', exact: true }).last().click();
+        }, { critical: true });
+        await s.step(`Material Master → "${cancelOnly.material_name}" not created`, async () => {
+          expect(await byName(cancelOnly.material_name), 'nothing imported').toHaveLength(0);
+        });
+      } finally {
+        // Never leave the run's upload waiting (Material Master would reopen it for every Project Admin session).
+        if (await atDecision().isVisible().catch(() => false)) {
+          await dlg().getByText('Reject all', { exact: true }).first().click().catch(() => null);
+          await dlg().getByRole('button', { name: 'Continue', exact: true }).click().catch(() => null);
+          await expect(dlg()).toContainText(/Total rows|Complete/i, { timeout: 180000 }).catch(() => null);
+          await dlg().getByRole('button', { name: 'Close', exact: true }).last().click().catch(() => null);
+        }
+      }
+    });
 
     run.skip(meta('T508-17', M508, 'Bulk Upload Status matches the outcome', 'Deferred'), 'Needs a fully failed upload file (every row rejected without a decision step); next step');
     // T508-18 (22 Nov 2026): the Supplier account, in its own browser context, must not be offered the material upload.

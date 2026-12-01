@@ -23,6 +23,11 @@ const COVERED_BY = [
   { suite: 'app-regression', id: 'UM-REG-10', by: [{ suite: 'roles', id: 'PM-REG-ROLE-08' }] },
   // Executed by the role suite (npm: node scripts/run-pm-flow.js roles), passed as --evidence to the report.
   ...['PM-REG-ROLE-01', 'PM-REG-ROLE-20'].map(id => ({ suite: 'regression2', id, by: [{ suite: 'roles', id }] })),
+  // Inventory tab (1 Dec 2026): INV-REG-13 checks that the schedule list follows the chosen submittal, which is INV-REG-14.
+  { suite: 'inv-tab', id: 'INV-REG-14', by: [{ suite: 'inv-tab', id: 'INV-REG-13' }] },
+  // BUGS-508 (1 Dec 2026): a fully failed material upload (UPL-MM-04, every row rejected, no decision step) is shown in
+  // Bulk Upload Status as "Failed" with a failure report and no success report (PM-REG-BUS-09) – the T508-17 check.
+  { suite: 'tickets', id: 'T508-17', by: [{ suite: 'regression2', id: 'UPL-MM-04' }, { suite: 'regression2', id: 'PM-REG-BUS-09' }] },
   // Moved to part 2 on 22 Nov 2026; older part 1 results still list it as Skipped.
   { suite: 'regression', id: 'PM-REG-SYS-11', by: [{ suite: 'regression2', id: 'PM-REG-SYS-11' }] },
   // Same case executed in PM regression part 2 with the data that part creates.

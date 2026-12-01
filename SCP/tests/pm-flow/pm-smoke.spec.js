@@ -71,19 +71,21 @@ test('Project Management – Smoke', async ({ page, browserName }) => {
         Materials: ['Material Master', 'Material Category', 'Common UoM', 'Common Utilities', 'Watched Materials'],
         'Inventory Settings': ['Inventory Control', 'Inventory Rebuild'],
         Imports: ['Excel Import', 'Bulk Upload Status', 'Submittal Manager'],
-        Integrations: ['Booking Integration', 'TheLink Integration', 'XER Import']
+        // Staging of 1 Dec 2026: "Shared Settings" group and "Delivery Management" under Integrations.
+        'Shared Settings': ['Emissions Configuration', 'Shipping Transit Times'],
+        Integrations: ['Delivery Management', 'Booking Integration', 'TheLink Integration', 'XER Import']
       };
-      await s.step(`Left menu: click "Project Management" if collapsed → "Project Settings", "Sites & Storage", "NCRs", "Materials", "Inventory Settings", "Imports", "Integrations" are visible`, async () => {
+      await s.step(`Left menu: click "Project Management" if collapsed → "Project Settings", "Sites & Storage", "NCRs", "Materials", "Shared Settings", "Inventory Settings", "Imports", "Integrations" are visible`, async () => {
         if (!(await item('Project Settings').isVisible().catch(() => false))) { await focus(item(PM)); await item(PM).click(); }
         await visible(item('Project Settings'), 'Project Management entries');
       }, { critical: true });
-      await s.step(`Left menu › Project Management: expand each group → Project Settings, Materials, Inventory Settings, Imports and Integrations show their entries`, async () => {
+      await s.step(`Left menu › Project Management: expand each group → Project Settings, Materials, Shared Settings, Inventory Settings, Imports and Integrations show their entries`, async () => {
         for (const [group, kids] of Object.entries(GROUPS)) {
           if (!(await item(kids[0]).isVisible().catch(() => false))) { await focus(item(group)); await item(group).click(); }
           await visible(item(kids[0]), `${group} entries`);
         }
       }, { critical: true });
-      await s.step(`Left menu › Project Management: read the entry list → 7 entries in the expected order, each group lists its pages, no "Setup Wizard" and no "Reference Data"`, async () => {
+      await s.step(`Left menu › Project Management: read the entry list → 8 entries in the expected order, each group lists its pages, no "Setup Wizard" and no "Reference Data"`, async () => {
         const tree = await page.locator('nav').evaluate((nav, { pm, groups }) => {
           const btn = [...nav.querySelectorAll('button')].find(b => b.innerText.trim() === pm);
           const list = btn.closest('li').querySelector('ul');
@@ -92,7 +94,7 @@ test('Project Management – Smoke', async ({ page, browserName }) => {
           return { direct, groups: Object.fromEntries(groups.map(g => [g, kids(g)])) };
         }, { pm: PM, groups: Object.keys(GROUPS) });
         s.observe(`Project Management: ${tree.direct.join(', ')}`);
-        expect(tree.direct).toEqual(['Project Settings', 'Sites & Storage', 'NCRs', 'Materials', 'Inventory Settings', 'Imports', 'Integrations']);
+        expect(tree.direct).toEqual(['Project Settings', 'Sites & Storage', 'NCRs', 'Materials', 'Shared Settings', 'Inventory Settings', 'Imports', 'Integrations']);
         for (const [group, kids] of Object.entries(GROUPS)) expect(tree.groups[group], `${group} entries`).toEqual(kids);
         expect(tree.direct, 'Setup Wizard is hidden once setup is complete').not.toContain('Setup Wizard');
       });
@@ -397,6 +399,48 @@ test('Project Management – Smoke', async ({ page, browserName }) => {
         await select.selectOption({ label: match });
         expect(await headers(main.locator('table').first())).toEqual(expect.arrayContaining(['Type', 'Value', 'Notifications', 'Assigned by', 'Created']));
         await visible(main.getByRole('button', { name: 'Add watch', exact: true }), 'Add watch (not clicked)');
+      });
+    });
+
+    // ---------- Shared Settings and Delivery Management (staging of 1 Dec 2026) – read-only ----------
+    const noError = async label => expect(await main.innerText(), `${label}: no error message`).not.toMatch(/something went wrong|failed to load/i);
+    await run.scenario(meta('PM-SMK-021', 'Shared Settings › Emissions Configuration', 'Emissions Configuration page loads'), async s => {
+      await s.step(`Left menu › Project Management › Shared Settings › "Emissions Configuration" → page opens`, () => navigator.open('Emissions Configuration'), { critical: true });
+      await s.step(`Emissions Configuration: look at the page → "Emission Factors" table (Mode, Label, Factor (kg CO2/t-km), Distance Multiplier, Source, Actions) with at least one row, "+ Add Factor" (not clicked), "Sustainability Integrations" with EC3 / Building Transparency and GreenBadger`, async () => {
+        await visible(main.getByRole('heading', { name: 'Emission Factors' }), 'Emission Factors heading');
+        const cols = (await headers(main.locator('table').first())).map(h => h.toUpperCase());
+        expect(cols).toEqual(['MODE', 'LABEL', 'FACTOR (KG CO2/T-KM)', 'DISTANCE MULTIPLIER', 'SOURCE', 'ACTIONS']);
+        await expect.poll(() => main.locator('table').first().locator('tbody tr').count(), { timeout: 15000 }).toBeGreaterThan(0);
+        await visible(main.getByRole('button', { name: '+ Add Factor', exact: true }), '+ Add Factor (not clicked)');
+        for (const h of ['Sustainability Integrations', 'EC3 / Building Transparency', 'GreenBadger']) await visible(main.getByRole('heading', { name: h }), h);
+        await noError('Emissions Configuration');
+      });
+    });
+    await run.scenario(meta('PM-SMK-022', 'Shared Settings › Shipping Transit Times', 'Shipping Transit Times list loads'), async s => {
+      await s.step(`Left menu › Project Management › Shared Settings › "Shipping Transit Times" → page opens`, () => navigator.open('Shipping Transit Times'), { critical: true });
+      await s.step(`Shipping Transit Times: look at the list → columns Origin, Destination, Mode, Min Days, Max Days, Notes, Actions; "N routes" equals the rows listed; every row has Min Days ≤ Max Days; "+ Add Route" shown (not clicked)`, async () => {
+        await visible(main.getByRole('button', { name: '+ Add Route', exact: true }), '+ Add Route (not clicked)');
+        const cols = (await headers(main.locator('table').first())).map(h => h.toUpperCase());
+        expect(cols).toEqual(['ORIGIN', 'DESTINATION', 'MODE', 'MIN DAYS', 'MAX DAYS', 'NOTES', 'ACTIONS']);
+        const rows = main.locator('table').first().locator('tbody tr');
+        await expect.poll(() => rows.count(), { timeout: 15000 }).toBeGreaterThan(0);
+        const counter = Number(((await main.innerText()).match(/(\d+)\s+routes?\b/) || [])[1]);
+        const days = await rows.evaluateAll(trs => trs.map(tr => [Number(tr.cells[3]?.innerText), Number(tr.cells[4]?.innerText)]));
+        s.observe(`${counter} routes; ${days.length} rows`);
+        expect(counter, '"N routes" counter equals the rows listed').toBe(days.length);
+        expect(days.filter(([min, max]) => !(min <= max)), 'rows with Min Days above Max Days').toEqual([]);
+        await noError('Shipping Transit Times');
+      });
+    });
+    await run.scenario(meta('PM-SMK-023', 'Integrations › Delivery Management', 'Delivery Management page loads'), async s => {
+      await s.step(`Left menu › Project Management › Integrations › "Delivery Management" → page opens`, () => navigator.open('Delivery Management'), { critical: true });
+      await s.step(`Delivery Management: look at the page → heading "Delivery Management" and the connection state (connected site, or "isn't connected to Delivery Management yet")`, async () => {
+        await visible(main.getByRole('heading', { name: 'Delivery Management' }), 'Delivery Management heading');
+        const text = (await main.innerText()).replace(/\s+/g, ' ');
+        const notConnected = /isn't connected to Delivery Management yet/i.test(text);
+        s.observe(notConnected ? 'Not connected on this environment (a platform admin sets up the connection)' : 'Connected');
+        expect(/books its loads into/i.test(text), 'page explains which Delivery Management site the project books into').toBe(true);
+        await noError('Delivery Management');
       });
     });
   } });

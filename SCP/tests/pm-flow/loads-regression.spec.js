@@ -28,6 +28,9 @@ test('Loads – regression', async ({ page, browserName }) => {
     const open = async route => {
       await page.goto(route, { waitUntil: 'domcontentloaded' }); await k.settle(2500);
       if (await k.keepSite().catch(() => false)) await k.settle(1500);
+      // keepSite can leave the header site list open; it then covers the "All loads" tab (LD-REG-04/05, 1 Dec 2026).
+      for (let i = 0; i < 2 && await page.getByRole('listbox').first().isVisible().catch(() => false); i++) { await page.keyboard.press('Escape'); await k.settle(500); }
+      if (await page.getByRole('listbox').first().isVisible().catch(() => false)) { await page.locator('main h1, main h2').first().click({ force: true }).catch(() => null); await k.settle(500); }
     };
     // Native <select> filters: the one that offers the option.
     const select = option => main.locator('select').filter({ has: page.locator('option', { hasText: option }) }).first();
