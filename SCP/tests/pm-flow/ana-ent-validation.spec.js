@@ -44,6 +44,25 @@ test('Analytics and Enterprise – validation', async ({ page, browserName }) =>
     // table that follows the header table.
     const rowsOf = async table => { for (let i = 0; i < 10; i++) { const r = await tableRows(table); if (r.length) return r; const next = await tableRows(table.locator('xpath=following::table[1]')).catch(() => []); if (next.length) return next; await page.waitForTimeout(2000); } return []; };
     const headers = async table => (await table.locator('th').allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
+    // 3 Dec 2026: rows with the cells a spanning cell (rowspan, e.g. one subcontractor name over several project rows)
+    // carries down filled in, so every row has one entry per column.
+    const fullRows = async table => {
+      await rowsOf(table);
+      const body = (await tableRows(table)).length ? table : table.locator('xpath=following::table[1]');
+      return body.locator('tbody').first().evaluate(tb => {
+        let carry = [];
+        return [...tb.querySelectorAll(':scope > tr')].map(tr => {
+          const out = []; const next = carry.map(c => (c && c.left > 1 ? { ...c, left: c.left - 1 } : null));
+          let col = 0; const fill = () => { while (carry[col]) { out[col] = carry[col].text; col++; } };
+          for (const td of tr.querySelectorAll(':scope > td')) {
+            fill();
+            const text = td.innerText.replace(/\s+/g, ' ').trim();
+            for (let i = 0; i < (td.colSpan || 1); i++) { out[col] = text; if ((td.rowSpan || 1) > 1) next[col] = { text, left: td.rowSpan - 1 }; col++; }
+          }
+          fill(); carry = next; return out;
+        });
+      });
+    };
 
     const login = await run.scenario(meta('ANV-SETUP', 'Setup', `Sign in on ${config.projectName}`, 'Setup', { always: true }), async s => { await k.signIn(s, config); });
     if (login.status !== 'Passed') { run.abort('Setup failed'); return; }
@@ -200,8 +219,10 @@ test('Analytics and Enterprise – validation', async ({ page, browserName }) =>
         expect(rows[0][0], 'Project table shows the project ID instead of its name').not.toMatch(/^PRJ[A-Z0-9]+$/);
       });
     });
-    await run.scenario(meta('ANV-AGG-03', ANA, 'Aggregate Stats export gives the data', 'Positive', { navPath: [ANA, 'Aggregate Stats'] }), async s => {
-      await s.step('Aggregate Stats › Export: choose the export option → the file holds the shown data, not the blank upload template', async () => {
+    // 3 Dec 2026 dev team: the Aggregate Stats export is the "Download Template" file with sample data – not an issue
+    // (SCP-DEF-088 withdrawn). The case checks that the export downloads that file.
+    await run.scenario(meta('ANV-AGG-03', ANA, 'Aggregate Stats export downloads the template file', 'Positive', { navPath: [ANA, 'Aggregate Stats'] }), async s => {
+      await s.step('Aggregate Stats › Export › "Download Template" → a file is downloaded (the template with sample data)', async () => {
         await open('/aggregate-stats', 'Aggregate Stats', ANA);
         await main.getByRole('button', { name: /Export/i }).first().click(); await k.settle(800);
         const items = (await page.getByRole('menuitem').allInnerTexts()).map(t => t.trim());
@@ -209,18 +230,38 @@ test('Analytics and Enterprise – validation', async ({ page, browserName }) =>
         const got = await download(() => item.click()).catch(e => ({ error: String(e).slice(0, 80) }));
         s.observe(`menu: [${items.join(', ')}]; file: ${got.name || got.error}`);
         expect(got.name, 'Export gave no file').toBeTruthy();
-        expect(got.name, 'Export gives the blank upload template, not the data').not.toMatch(/template/i);
       });
     });
+    // 3 Dec 2026 dev team: one subcontractor name spans several rows (one per project), so the following rows of that
+    // subcontractor have one cell less – expected, not an issue (SCP-DEF-034 withdrawn). A row is complete when its
+    // cells plus the cells carried down from an earlier row (rowspan) cover every column.
     await run.scenario(meta('ANV-SUB-01', ANA, 'SubContractor Issues: every metric column has a value', 'Positive', { navPath: [ANA, 'SubContractor Issues'] }), async s => {
-      await s.step('Analytics › SubContractor Issues: compare the header columns with the cells of each row → each row has a cell for every column (incl. Over-Deliveries)', async () => {
+      await s.step('Analytics › SubContractor Issues: compare the header columns with each row (a subcontractor name may span several rows) → every row covers every column (incl. Over-Deliveries)', async () => {
         await open('/subcontractor-issues', 'SubContractor Issues', ANA);
         const table = main.locator('table').first();
         const head = await headers(table); const rows = await rowsOf(table);
-        const short = rows.filter(r => r.length < head.length);
-        s.observe(`${head.length} columns (${head.join(' / ')}); ${rows.length} rows; rows with fewer cells: ${short.length}`);
         expect(rows.length).toBeGreaterThan(0);
-        expect(short.length, 'Rows have fewer cells than columns (Over-Deliveries not rendered)').toBe(0);
+        let body = table; if (!(await tableRows(table)).length) body = table.locator('xpath=following::table[1]');
+        const eff = await body.locator('tbody').first().evaluate(tb => {
+          const carry = []; // carry[col] = rows still covered by a rowspan from above
+          return [...tb.querySelectorAll(':scope > tr')].map(tr => {
+            let n = carry.filter(c => c > 0).length; const spanned = n;
+            const next = carry.map(c => Math.max(0, c - 1));
+            let col = 0;
+            for (const td of tr.querySelectorAll(':scope > td')) {
+              while (carry[col] > 0) col++;
+              const cs = td.colSpan || 1, rs = td.rowSpan || 1;
+              for (let i = 0; i < cs; i++) { if (rs > 1) next[col + i] = rs - 1; col++; }
+              n += cs;
+            }
+            carry.length = 0; carry.push(...next);
+            return { n, spanned, sub: (tr.querySelector('td') || {}).innerText };
+          });
+        });
+        const grouped = eff.filter(r => r.spanned > 0).length;
+        const short = eff.filter(r => r.n < head.length);
+        s.observe(`${head.length} columns (${head.join(' / ')}); ${eff.length} rows, ${grouped} of them under a subcontractor name from the row above; rows not covering every column: ${short.length}`);
+        expect(short.length, 'Rows do not cover every column (Over-Deliveries not rendered)').toBe(0);
       });
     });
     await run.scenario(meta('ANV-SUB-02', ANA, 'SubContractor Issues: Project Name shows the name', 'Positive', { navPath: [ANA, 'SubContractor Issues'] }), async s => {
@@ -234,41 +275,55 @@ test('Analytics and Enterprise – validation', async ({ page, browserName }) =>
         expect(ids.length, 'Project Name shows the project ID').toBe(0);
       });
     });
-    await run.scenario(meta('ANV-SUB-03', ANA, 'SubContractor Issues: values are per subcontractor, not project totals', 'Integration', { navPath: [ANA, 'SubContractor Issues'] }), async s => {
-      await s.step(`SubContractor Issues: rows of ${config.projectName} → the subcontractors do not all show the same values (per-subcontractor figures, not the project total repeated)`, async () => {
+    // 3 Dec 2026 dev team: the page shows the values at subcontractor level and no cumulative total at the bottom; the same
+    // values on several subcontractors (e.g. all 0) are fine (SCP-DEF-090 withdrawn). The case checks that every row of the
+    // project is one subcontractor with a number in every metric column, and that the table ends without a total row.
+    await run.scenario(meta('ANV-SUB-03', ANA, 'SubContractor Issues: values are shown per subcontractor, with no cumulative total row', 'Integration', { navPath: [ANA, 'SubContractor Issues'] }), async s => {
+      await s.step(`SubContractor Issues: rows of ${config.projectName} → each row is one subcontractor with a number in every metric column; no total / cumulative row at the bottom of the table`, async () => {
         await open('/subcontractor-issues', 'SubContractor Issues', ANA);
         const table = main.locator('table').first();
-        const head = await headers(table); const rows = await rowsOf(table);
-        const col = head.findIndex(h => /project/i.test(h));
-        const mine = rows.filter(r => (r[col] || '').includes(config.projectName) || /0000095$/.test(r[col] || ''));
-        const sigs = new Set(mine.map(r => r.slice(col + 1).join('/')));
-        s.observe(`${mine.length} row(s) of the project; ${sigs.size} distinct value set(s): ${[...sigs].slice(0, 3).join(' ¦ ')}`);
-        if (mine.length < 2) { s.observe('Fewer than two subcontractor rows – nothing to compare'); return; }
-        expect(sigs.size, 'Every subcontractor of the project repeats the same values (project totals)').toBeGreaterThan(1);
+        const head = await headers(table); const rows = await fullRows(table);
+        const pc = head.findIndex(h => /project/i.test(h)); const sc = head.findIndex(h => /subcontractor/i.test(h));
+        const metrics = head.map((h, i) => i).filter(i => i !== pc && i !== sc);
+        const mine = rows.filter(r => (r[pc] || '').includes(config.projectName));
+        const bad = mine.filter(r => !(r[sc] || '').trim() || metrics.some(i => !/^-?[\d,.]+%?$/.test((r[i] || '').trim())));
+        // Each subcontractor ends with its own "Total" row (Project Name = "Total") – subcontractor level, expected. A page-wide
+        // cumulative row would carry the total in the Subcontractor column.
+        const isTotal = c => /^(grand\s+)?(total|cumulative|sum)\b/i.test(c || '');
+        const subTotals = rows.filter(r => isTotal(r[pc]) && !isTotal(r[sc])).length;
+        const totals = rows.filter(r => isTotal(r[sc]));
+        s.observe(`${rows.length} rows; ${mine.length} of ${config.projectName} (${new Set(mine.map(r => r[sc])).size} subcontractors), e.g. ${mine.slice(0, 2).map(r => r.join(' · ')).join(' ¦ ')}; rows without a subcontractor or a number: ${bad.length}; per-subcontractor "Total" rows: ${subTotals}; page-wide total rows: ${totals.length}; last row: ${(rows.slice(-1)[0] || []).join(' · ')}`);
+        expect(mine.length, `${config.projectName} has subcontractor rows`).toBeGreaterThan(0);
+        expect(bad.length, 'Rows without a subcontractor name or with a non-numeric metric value').toBe(0);
+        expect(totals.length, 'The table shows a total / cumulative row').toBe(0);
       });
     });
-    await run.scenario(meta('ANV-SUP-01', ANA, 'Supplier Issues: KPI cards are the cumulative project totals', 'Integration', { navPath: [ANA, 'Supplier Issues'] }), async s => {
-      let truth = [];
-      await s.step('Analytics › SubContractor Issues: per project, take its value once for Raising PO, Confirming PO, Schedule impact and Delivery impacted, and add up over all projects (the cumulative totals)', async () => {
+    // 3 Dec 2026 dev team: the Supplier Issues KPI cards and the SubContractor Issues values are both correct (SCP-DEF-091
+    // withdrawn). The values are per subcontractor (ANV-SUB-03), so the KPI cards are the sum of all subcontractor project
+    // rows (each subcontractor's "Total" row left out).
+    await run.scenario(meta('ANV-SUP-01', ANA, 'Supplier Issues: KPI cards match the SubContractor Issues values', 'Integration', { navPath: [ANA, 'Supplier Issues'] }), async s => {
+      let truth = [], totalsSum = [];
+      await s.step('Analytics › SubContractor Issues: add up Raising PO, Confirming PO, Schedule impact, Booking, Delivery impacted and Over-Deliveries over all subcontractor project rows (leaving out each subcontractor\'s "Total" row)', async () => {
         await open('/subcontractor-issues', 'SubContractor Issues', ANA);
         const table = main.locator('table').first();
-        const head = await headers(table); const rows = await rowsOf(table);
+        const head = await headers(table); const rows = await fullRows(table);
         const pc = head.findIndex(h => /project/i.test(h));
-        const cols = [/Raising PO/i, /Confirming PO/i, /Schedule Impact/i, /Delivery Impacted/i].map(re => head.findIndex(h => re.test(h)));
-        // The rows repeat the project totals on every subcontractor (ANV-SUB-03): one value per project.
-        const perProject = new Map();
-        for (const r of rows) { const p = r[pc]; const v = cols.map(c => num(r[c]) || 0); const old = perProject.get(p) || [0, 0, 0, 0]; perProject.set(p, old.map((o, i) => Math.max(o, v[i]))); }
-        truth = [0, 1, 2, 3].map(i => [...perProject.values()].reduce((a, v) => a + v[i], 0));
-        s.observe(`${perProject.size} project(s); cumulative totals ${truth.join(' / ')}`);
+        const cols = [/Raising PO/i, /Confirming PO/i, /Schedule Impact/i, /Booking/i, /Delivery Impacted/i, /Over.?Deliver/i].map(re => head.findIndex(h => re.test(h)));
+        const isTotal = r => /^total$/i.test(r[pc] || '');
+        const sum = rs => cols.map(c => rs.reduce((a, r) => a + (num(r[c]) || 0), 0));
+        truth = sum(rows.filter(r => !isTotal(r))); totalsSum = sum(rows.filter(isTotal));
+        s.observe(`${rows.length} rows (${rows.filter(isTotal).length} "Total" rows); sum of project rows ${truth.join(' / ')}; sum of "Total" rows ${totalsSum.join(' / ')}`);
         expect(rows.length).toBeGreaterThan(0);
       });
-      await s.step('Analytics › Supplier Issues: read the KPI cards (Raising PO, Confirming PO, Schedule impact, Deliveries impacted) → equal to those cumulative totals', async () => {
+      await s.step('Analytics › Supplier Issues: read the six KPI cards (Raising PO, Confirming PO, Schedule impact, Booking delays, Deliveries impacted, Over-Deliveries) → equal to those sums (= the "Total" rows)', async () => {
         await open('/supplier-issues', 'Supplier Issues', ANA);
         const t = await flat();
         const card = re => num((t.match(re) || [])[1]);
-        const kpi = [card(/Raising PO\D{0,40}?([\d,]+)/i), card(/Confirming PO\D{0,40}?([\d,]+)/i), card(/Schedule impact\D{0,40}?([\d,]+)/i), card(/Deliver(?:ies|y) impacted\D{0,40}?([\d,]+)/i)];
-        s.observe(`KPI cards ${kpi.join(' / ')}; cumulative totals ${truth.join(' / ')}`);
-        expect(kpi, 'KPI cards are the sum of the duplicated subcontractor rows, not the project totals').toEqual(truth);
+        const kpi = [card(/Raising PO\D{0,40}?([\d,]+)/i), card(/Confirming PO\D{0,40}?([\d,]+)/i), card(/Schedule impact\D{0,40}?([\d,]+)/i),
+          card(/Booking delays\D{0,40}?([\d,]+)/i), card(/Deliver(?:ies|y) impacted\D{0,40}?([\d,]+)/i), card(/Over.?Deliveries\D{0,40}?([\d,]+)/i)];
+        s.observe(`KPI cards ${kpi.join(' / ')}; SubContractor Issues sums ${truth.join(' / ')}`);
+        expect(kpi, 'Supplier Issues KPI cards differ from the SubContractor Issues sums').toEqual(truth);
+        expect(kpi, 'Supplier Issues KPI cards differ from the sum of the SubContractor Issues "Total" rows').toEqual(totalsSum);
       });
     });
     await run.scenario(meta('ANV-SUP-02', ANA, 'Supplier Issues: Delivery Performance has data when deliveries are impacted', 'Integration', { navPath: [ANA, 'Supplier Issues'] }), async s => {

@@ -9,15 +9,17 @@ const modules = {
 };
 class EnterprisePage extends BasePage {
   constructor(page) { super(page); this.main = page.getByRole('main'); this.nav = page.locator('nav'); }
-  async expand() {
+  // Staging release of 23 Nov 2026: Supplier Inbox left the Enterprise menu (it opens My Work), so only the entry that
+  // is about to be opened is required, not all four.
+  async expand(name = 'Enterprise View') {
     const control = this.nav.getByRole('button', { name: 'Enterprise View', exact: true });
     if (!await control.isVisible()) await this.nav.getByRole('button', { name: 'Enterprise', exact: true }).click();
-    for (const name of Object.keys(modules)) await expect(this.nav.getByRole('button', { name, exact: true })).toBeVisible();
+    await expect(this.nav.getByRole('button', { name, exact: true })).toBeVisible();
   }
   async open(name) {
     const definition = modules[name];
     if (!definition) throw new Error(`Out-of-scope Enterprise destination: ${name}`);
-    await this.expand();
+    await this.expand(name);
     const loaded = this.page.waitForResponse(r => r.request().method() === 'GET' && new URL(r.url()).pathname.endsWith(definition.api));
     await this.nav.getByRole('button', { name, exact: true }).click();
     const response = await loaded;

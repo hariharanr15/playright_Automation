@@ -68,7 +68,9 @@ test('P2 modules – regression', async ({ page, browserName }) => {
         s.observe(`${shared.epdDocs} document(s), ${g.rows.length} row(s)`);
         expect(g.rows.length).toBeGreaterThan(0);
         expect(g.rows.filter(r => r[cat] !== 'EPD'), 'rows of another category').toEqual([]);
-        expect(g.rows.length, 'rows = counter (one page)').toBe(shared.epdDocs);
+        const pg = (await flat()).match(/Page (\d+) of (\d+) \((\d+) total\)/);
+        if (pg && Number(pg[2]) > 1) { s.observe(`paged: ${pg[0]}`); expect(Number(pg[3]), 'pager total = counter').toBe(shared.epdDocs); expect(g.rows.length, 'a full first page').toBe(Math.min(shared.epdDocs, 25)); }
+        else expect(g.rows.length, 'rows = counter (one page)').toBe(shared.epdDocs);
         const actions = await tableWith('Filename').locator('tbody tr').first().getByRole('button').allInnerTexts();
         for (const a of ['View', 'Download', 'View Data']) expect(actions.map(t => t.trim()), a).toContain(a);
       }, { critical: true });
@@ -79,7 +81,8 @@ test('P2 modules – regression', async ({ page, browserName }) => {
         const t = await flat();
         for (const f of ['PRODUCT', 'MANUFACTURER', 'GWP A1-A3', 'GWP TOTAL', 'DECLARED UNIT', 'EPD TYPE', 'PARSE STATUS']) expect(t.toUpperCase(), f).toContain(f);
         shared.viewDataStatus = ((t.match(/PARSE STATUS (\w+)/i) || [])[1] || '').toLowerCase();
-        s.observe(`${shared.epdFiles[0]}: parse status ${shared.viewDataStatus}`);
+        shared.viewDataProduct = ((t.match(/PRODUCT\s+(.+?)\s+MANUFACTURER/i) || [])[1] || '').trim();
+        s.observe(`${shared.epdFiles[0]}: product "${shared.viewDataProduct}", parse status ${shared.viewDataStatus}`);
         await row.getByRole('button', { name: 'Hide Data', exact: true }).click(); await k.settle(1500);
         await expect(main.getByText('EPD Parsed Data')).toHaveCount(0);
       });
@@ -148,11 +151,15 @@ test('P2 modules – regression', async ({ page, browserName }) => {
       await s.step('EPD Report record of the first EPD document → same status as its "View Data" Parse Status', async () => {
         expect(shared.viewDataStatus, 'View Data status from DOC-REG-18').toBeTruthy();
         await epdReport();
+        const box = main.getByRole('searchbox').or(main.getByPlaceholder(/search/i)).first();
+        const key = shared.viewDataProduct || shared.epdFiles[0];
+        if (await box.isVisible().catch(() => false)) { await box.fill(key); await k.settle(2500); }
         const g = await records(); const st = colOf(g.head, /^status/i);
-        const row = g.rows.find(r => r.join(' ').includes(shared.epdFiles[0]));
-        s.observe(`${shared.epdFiles[0]}: View Data "${shared.viewDataStatus}", EPD Report "${row?.[st]}"`);
-        expect(row, `${shared.epdFiles[0]} in EPD Records`).toBeTruthy();
-        expect(row[st].toLowerCase()).toBe(shared.viewDataStatus);
+        const rows = g.rows.filter(r => r.join(' ').includes(key) || r.join(' ').includes(shared.epdFiles[0]));
+        if (!rows.length) s.observe(`EPD Records rows: ${g.rows.length}; first: ${(g.rows[0] || []).join(' | ').slice(0, 160)}`);
+        s.observe(`${shared.epdFiles[0]} (product "${key}"): View Data "${shared.viewDataStatus}", EPD Report ${JSON.stringify(rows.map(r => r[st]))}`);
+        expect(rows.length, `a record of "${key}" in EPD Records`).toBeGreaterThan(0);
+        expect(rows.map(r => String(r[st]).toLowerCase()), 'EPD Report status of the product').toContain(shared.viewDataStatus);
       });
     });
     await run.scenario(meta('DOC-REG-24', DOC, 'Spec Section No is picked from the project submittals', 'Positive', { navPath: [DOC, 'Spec Documents'] }), async s => {

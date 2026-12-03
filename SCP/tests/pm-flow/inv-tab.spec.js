@@ -84,9 +84,15 @@ test('Inventory tab – smoke and regression', async ({ page, browserName }) => 
     const SITE = process.env.SCP_PL_SITE || '';
     const esc = t => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
     const onHand = async () => {
-      const t = await flat(panel());
-      const m = (SITE && t.match(new RegExp(`ON HAND · ${esc(SITE)}\\s+([\\d,]+)`, 'i'))) || t.match(/ON HAND[^]*?([\d,]+)\s+[A-Za-z]{2,}/i);
-      return num(m && m[1]);
+      let v = null;
+      await expect.poll(async () => {
+        const t = await flat(panel());
+        const uom = (t.match(/UoM\s+([A-Za-z]+)/) || [])[1];
+        const m = (SITE && t.match(new RegExp(`ON HAND · ${esc(SITE)}\\s+([\\d,]+)\\s+[A-Za-z]{2,}`, 'i')))
+          || (uom && t.match(new RegExp(`ON HAND · .*?\\s([\\d,]+)\\s+${esc(uom)}\\b`, 'i')));
+        v = m ? num(m[1]) : null; return v !== null;
+      }, { timeout: 20000, message: 'ON HAND figure shown (not "Loading…")' }).toBe(true);
+      return v;
     };
     // The row "Issue" button opens the panel with the Issue form already shown, and clicking the selected activity
     // again closes its form: click only when the form's title is not shown yet.
@@ -379,7 +385,7 @@ test('Inventory tab – smoke and regression', async ({ page, browserName }) => 
         await expect.poll(onHand, { timeout: 20000 }).toBe(shared.onHandBefore - shared.delta);
       }, { critical: true });
     });
-    if (issued.status === 'Passed') {
+    if (issued && issued.status === 'Passed') { // issued is undefined when INV-REG-02 is not selected (--only)
       await run.scenario(meta('INV-REG-20', 'History ledger shows the run record', 'Positive'), async s => {
         await s.step(`History → chip "Issued to construction · n"${VERIFY ? '' : ' up by 1'}; entry of ${RECORD} with the comment and a minus amount`, async () => {
           const h = await historyText(); s.observe(h.slice(0, 600));
@@ -428,16 +434,388 @@ test('Inventory tab – smoke and regression', async ({ page, browserName }) => 
       });
     } else for (const id of ['INV-REG-20', 'INV-REG-15', 'INV-REG-24', 'INV-REG-22']) run.skip(meta(id, 'Depends on the run record', 'Positive'), 'INV-REG-02 (the run record) did not pass');
 
-    // ---- Cases that need more than one record per run (user rule 25 Nov 2026) or data this project lacks ----
-    const ONE = 'Skipped (26 Nov 2026): needs more than one record per run – the one-record rule allows only the INV-REG-02 issue; runs in inv-regression.spec.js on a project cleared for more records';
+    // ---- More records per run (user decision 2 Dec 2026: "You can create more record") ----
+    // Each activity is 1 item with the comment "INV <YYMMDD-HHMM> <case>", checked in History and against the balances.
+    const LOC_A = process.env.SCP_INV_LOC_A || 'Cntr_Area_One'; // storage location that holds the stock
+    const balances = async () => { // "From location" options: "<location> — <n> <UoM>" (balance per storage location)
+      const opts = (await options(selectWith('Choose a location').first())).filter(o => !/^Choose/.test(o));
+      return opts.map(o => ({ label: o, name: o.split('—')[0].trim(), qty: num(o.split('—')[1]) }));
+    };
+    const entryAt = async tag => { const h = await historyText(); const i = h.indexOf(tag); return i < 0 ? null : h.slice(Math.max(0, i - 260), i + tag.length); };
+    const record = async (act, { tag, qty = 1, from, toIndex, intoIndex, scheduleIndex = 1 }) => {
+      await activity(act);
+      await selectWith('Choose an item').first().selectOption({ index: 1 });
+      await panel().locator('input[type="number"]').first().fill(String(qty));
+      const locs = selectWith('Choose a location');
+      if (from) await locs.first().selectOption({ label: (await balances()).find(b => b.name === from).label });
+      if (toIndex !== undefined) await locs.nth(1).selectOption({ index: toIndex });
+      if (intoIndex !== undefined) await locs.first().selectOption({ index: intoIndex });
+      await selectWith('Choose a submittal').first().selectOption({ index: 1 }); await k.settle(1200);
+      await schedule().selectOption({ index: scheduleIndex }).catch(() => null);
+      await panel().locator('textarea').first().fill(tag);
+      const name = act === 'Add stock' ? 'add stock' : act.toLowerCase();
+      await submit(name).click(); await k.settle(2500);
+      const recorded = !(await submit(name).isVisible().catch(() => false));
+      const message = recorded ? '' : ((await flat(panel())).match(/[^.]{0,80}(cannot|can't|must|exceed|more than|greater|same location|different|invalid|not enough|insufficient)[^.]{0,80}/i) || [''])[0];
+      if (!recorded) await cancelForm();
+      return { recorded, message };
+    };
+    const toNameIndex = async (want, exclude) => { // index of a To/Into option by name (names can repeat, e.g. "Location 2")
+      const opts = await options(selectWith('Choose a location').last());
+      return opts.findIndex((o, i) => i > 0 && (want ? o.trim() === want : o.trim() !== exclude));
+    };
+    const caseTag = id => `${TAG} ${id}`;
+    const activityCase = (id, title, kind, body) => run.scenario(meta(id, title, kind), async s => { await openTab(); await openPanel(); await body(s); });
+
+    await activityCase('INV-REG-03', 'Loss', 'Positive', async s => {
+      await s.step(`Loss: 1 × ${MATERIAL} from ${LOC_A}, comment "${caseTag('L03')}" → recorded; ON HAND and ${LOC_A} fall by one pack; History lists the loss`, async () => {
+        const before = await onHand();
+        const r = await record('Loss', { tag: caseTag('L03'), from: LOC_A }); s.observe(JSON.stringify(r));
+        expect(r.recorded, `loss recorded (${r.message})`).toBe(true);
+        await expect.poll(async () => !!(await entryAt(caseTag('L03'))), { timeout: 20000 }).toBe(true);
+        const e = await entryAt(caseTag('L03')); s.observe(e.replace(/\s+/g, ' ').slice(-200));
+        expect(await onHand()).toBeLessThan(before);
+      }, { attempts: 1 });
+    });
+    await activityCase('INV-REG-04', 'Return reduces stock and writes back to Procurement', 'Positive', async s => {
+      await s.step(`Return to supplier: 1 × ${MATERIAL} from ${LOC_A}, first submittal and schedule, comment "${caseTag('R04')}" → recorded; ON HAND falls; History lists the return`, async () => {
+        const before = await onHand(); shared.returnRowBefore = await rowData(MATERIAL).catch(() => null);
+        const r = await record('Return', { tag: caseTag('R04'), from: LOC_A }); s.observe(JSON.stringify(r));
+        expect(r.recorded, `return recorded (${r.message})`).toBe(true);
+        await expect.poll(async () => !!(await entryAt(caseTag('R04'))), { timeout: 20000 }).toBe(true);
+        expect(await onHand()).toBeLessThan(before);
+      }, { attempts: 1 });
+      await s.step(`Grid row ${MATERIAL} after the return → "Received" (Procurement) is lower than before (the return is written back)`, async () => {
+        await closePanel();
+        const after = await rowData(MATERIAL); s.observe(`received ${shared.returnRowBefore?.received} → ${after.received}`);
+        expect(num(after.received)).toBeLessThan(num(shared.returnRowBefore?.received));
+      });
+    });
+    await activityCase('INV-REG-05', 'Manual incoming on a partial schedule', 'Positive', async s => {
+      await s.step(`Add stock (unplanned): 1 × ${MATERIAL} into ${LOC_A}, first submittal and its first schedule, comment "${caseTag('A05')}" → recorded; ON HAND rises; History lists it`, async () => {
+        const before = await onHand();
+        await activity('Add stock');
+        const r = await record('Add stock', { tag: caseTag('A05'), intoIndex: await toNameIndex(LOC_A) }); s.observe(JSON.stringify(r));
+        expect(r.recorded, `add stock recorded (${r.message})`).toBe(true);
+        await expect.poll(async () => !!(await entryAt(caseTag('A05'))), { timeout: 20000 }).toBe(true);
+        expect(await onHand()).toBeGreaterThan(before);
+      }, { attempts: 1 });
+    });
+    // INV-REG-06 (2 Dec 2026): the app RECORDS incoming beyond the schedule (999,999 items were accepted on 2 Dec and
+    // reversed with a Loss). The upload template says incoming above the required quantity "is recorded and raised as an
+    // over delivery". So a small over-quantity (50) is used and reversed at once; the case reports the open question.
+    await activityCase('INV-REG-06', 'Incoming beyond the scheduled quantity rejected', 'Negative', async s => {
+      await s.step(`Add stock: 50 × ${MATERIAL} on the first schedule (beyond its quantity), comment "${caseTag('A06')}" → expected: not recorded; if recorded, reversed at once with a Loss of 50`, async () => {
+        const before = await onHand();
+        await activity('Add stock');
+        const r = await record('Add stock', { tag: caseTag('A06'), qty: 50, intoIndex: await toNameIndex(LOC_A) }); s.observe(JSON.stringify(r));
+        if (r.recorded) {
+          const back = await record('Loss', { tag: `${caseTag('A06')} reversal`, qty: 50, from: LOC_A });
+          s.observe(`reversal ${JSON.stringify(back)} · on hand ${before} → ${await onHand()}`);
+          throw new Error('Incoming beyond the scheduled quantity is accepted (Add stock 50 on the first schedule was recorded; reversed with a Loss) – the upload template says it "is recorded and raised as an over delivery": is a rejection still expected?');
+        }
+        expect(await onHand()).toBe(before);
+      }, { attempts: 1 });
+    });
+    await activityCase('INV-REG-10', 'Move to the same location rejected', 'Negative', async s => {
+      await s.step(`Move form: From ${LOC_A} → the "To location" list does not offer ${LOC_A} (a move to the same location cannot be chosen); nothing recorded`, async () => {
+        await activity('Move');
+        const before = await balances();
+        const locs = selectWith('Choose a location');
+        await locs.first().selectOption({ label: before.find(b => b.name === LOC_A).label }); await k.settle(800);
+        const to = (await options(locs.nth(1))).filter(o => !/^Choose/.test(o)).map(o => o.trim());
+        s.observe(`To options with From ${LOC_A}: ${to.join(', ')}`);
+        await cancelForm();
+        expect(to, `${LOC_A} offered as To location`).not.toContain(LOC_A);
+        expect(to.length, 'other locations offered').toBeGreaterThan(0);
+      }, { attempts: 1 });
+    });
+    await activityCase('INV-REG-11', 'Move between two locations', 'Positive', async s => {
+      await s.step(`Move: 1 × ${MATERIAL} from ${LOC_A} to another storage location of the site, comment "${caseTag('M11')}" → recorded; ${LOC_A} falls and the other location rises by the same amount; ON HAND unchanged`, async () => {
+        await activity('Move');
+        const before = await balances(); const total = await onHand();
+        const toIndex = await toNameIndex(null, LOC_A);
+        const toName = (await options(selectWith('Choose a location').last()))[toIndex].trim();
+        const r = await record('Move', { tag: caseTag('M11'), from: LOC_A, toIndex }); s.observe(`${JSON.stringify(r)} · to ${toName}`);
+        expect(r.recorded, `move recorded (${r.message})`).toBe(true);
+        await activity('Move'); const after = await balances(); await cancelForm();
+        const a0 = before.find(b => b.name === LOC_A).qty, a1 = after.find(b => b.name === LOC_A).qty;
+        const sum = list => list.filter(b => b.name !== LOC_A).reduce((x, b) => x + b.qty, 0);
+        s.observe(`${LOC_A} ${a0} → ${a1}; others ${sum(before)} → ${sum(after)}`);
+        expect(a1).toBeLessThan(a0);
+        expect(sum(after) - sum(before)).toBe(a0 - a1);
+        expect(await onHand()).toBe(total);
+      }, { attempts: 1 });
+    });
+    await run.scenario(meta('INV-REG-23', 'Site isolation', 'Positive'), async s => {
+      await s.step('Toolbar site select → "Location 1" and "Location 2" listed; choosing each site shows only its own stock (grid counter / on-hand differ, no cross-site rows)', async () => {
+        await openTab(); await closePanel();
+        const siteSel = main.locator('select').filter({ has: page.locator('option', { hasText: 'All sites' }) }).first();
+        const sites = (await options(siteSel)).filter(o => o !== 'All sites'); s.observe(`sites: ${sites.join(', ')}`);
+        expect(sites.length, 'two sites on the project').toBeGreaterThan(1);
+        const seen = {};
+        for (const site of sites) {
+          await siteSel.selectOption({ label: site }); await k.settle(2500);
+          const row = gridRow(MATERIAL);
+          seen[site] = (await row.isVisible().catch(() => false)) ? num((await rowData(MATERIAL))['on hand']) : 0;
+        }
+        await siteSel.selectOption({ label: 'All sites' }).catch(() => null); await k.settle(2000);
+        const all = num((await rowData(MATERIAL))['on hand']);
+        s.observe(`${MATERIAL} on hand per site ${JSON.stringify(seen)} · all sites ${all}`);
+        expect(Object.values(seen).reduce((a, b) => a + b, 0), 'sites add up to All sites').toBe(all);
+      });
+    });
+
+    // ---------------- Upload (Inventory tab › site selected › "Upload"), automated 2 Dec 2026 ----------------
+    // Dialog "Upload inventory activities": "Download template" (sheet "Inventory Template", 12 columns, lists on _Lists),
+    // "Choose file", "Upload". Nothing is saved unless every row is valid; failures offer an error file.
+    const { writeUpload } = require('./support/pm-workbook');
+    const { readWorkbook } = require('../../utils/bulk-upload/inventory-workbook');
+    const up = {};
+    const siteSelect = () => main.locator('select').filter({ has: page.locator('option', { hasText: 'All sites' }) }).first();
+    const upDialog = () => page.locator('div.fixed.inset-0, [role=dialog]').filter({ hasText: 'Upload inventory activities' }).last();
+    const openUpload = async () => {
+      await openTab(); await closePanel();
+      await siteSelect().selectOption({ label: SITE || 'Location 1' }); await k.settle(2000);
+      await main.getByRole('button', { name: /^Upload$/ }).first().click();
+      await expect(upDialog()).toBeVisible({ timeout: 15000 });
+    };
+    const prepareUpload = async s => {
+      if (up.template) return;
+      // A schedule line of the material: "<DD/MM/YYYY>-<material>-<PO>" from the Issue form (first submittal, first schedule).
+      await openTab(); await openPanel(); await activity('Issue');
+      const sub = (await options(selectWith('Choose a submittal').first())).filter(o => !/^Choose/.test(o))[0];
+      await selectWith('Choose a submittal').first().selectOption({ label: sub }); await k.settle(1500);
+      const sched = (await options(schedule())).filter(o => !/^Choose/.test(o))[0] || '';
+      await cancelForm(); await closePanel();
+      // The schedule date is shown in the project's own format (NeuralRays_Demo: MM/DD/YYYY) and the upload reads dates in
+      // the project format by default ("Confirm date format" › Continue), so the date is written exactly as shown.
+      const afterMat = sched.indexOf(`-${MATERIAL}-`);
+      const po = afterMat >= 0 ? sched.slice(afterMat + MATERIAL.length + 2) : ((sched.match(/-([^-]+)$/) || [])[1] || '');
+      up.schedule = { submittal: sub, date: (sched.match(/\d{2}\/\d{2}\/\d{4}/) || [''])[0], po };
+      await openUpload();
+      const dl = page.waitForEvent('download', { timeout: 30000 });
+      await upDialog().getByRole('button', { name: 'Download template', exact: true }).click();
+      const d0 = await dl; up.template = path.join(outDir || 'reports', `inv-template-${STAMP}.xlsx`); await d0.saveAs(up.template);
+      const lists = readWorkbook(up.template)._Lists || [];
+      const col = c => lists.map((r, i) => r[`${c}${i + 1}`]).filter(Boolean);
+      const mi = col('C').findIndex(v => new RegExp(`- ${esc(MATERIAL)}$`).test(v));
+      up.material = col('C')[mi]; up.item = col('H')[mi];
+      await upDialog().getByRole('button', { name: 'Cancel', exact: true }).click().catch(() => page.keyboard.press('Escape'));
+      s.observe(`schedule ${sched} → ${JSON.stringify(up.schedule)} · material "${up.material}" item "${up.item}"`);
+      expect(up.material, `${MATERIAL} in the template list`).toBeTruthy();
+    };
+    const upRow = ({ action, qty, from = LOC_A, to = '', comments = '' }) => ({
+      'Submittal No': up.schedule.submittal, Material: up.material, Item: up.item, 'Date Required On Site': up.schedule.date, 'PO Number': up.schedule.po,
+      Action: action, 'From Location': from, 'To Location': to, Quantity: qty, UoM: '', Supplier: '', Comments: comments });
+    const uploadRows = async (name, rows) => {
+      const file = writeUpload({ template: up.template, sheet: 'Inventory Template', rows, output: path.join(outDir || 'reports', 'uploads', `${name}.xlsx`) });
+      await openUpload();
+      await upDialog().locator('input[type=file]').setInputFiles(file); await k.settle(1500);
+      // "Confirm date format" (project format preselected) appears once the file is chosen.
+      const confirmFmt = page.locator('div.fixed.inset-0, [role=dialog]').filter({ hasText: 'Confirm date format' }).last();
+      if (await confirmFmt.isVisible({ timeout: 5000 }).catch(() => false)) { await confirmFmt.getByRole('button', { name: 'Continue', exact: true }).click(); await k.settle(1500); }
+      const go = upDialog().getByRole('button', { name: 'Upload', exact: true });
+      if (await go.isEnabled().catch(() => false)) await go.click();
+      await expect.poll(async () => /success|uploaded|saved|failed|error/i.test(await flat(upDialog())), { timeout: 60000 }).toBe(true).catch(() => null);
+      await k.settle(1500);
+      const text = await flat(upDialog());
+      let errors = null;
+      const errBtn = upDialog().getByRole('button', { name: /error file/i }).or(upDialog().getByText(/Download error file/i)).first();
+      if (await errBtn.isVisible().catch(() => false)) {
+        const dl = page.waitForEvent('download', { timeout: 30000 }); await errBtn.click();
+        const f = path.join(outDir || 'reports', 'uploads', `${name}-errors.xlsx`); await (await dl).saveAs(f);
+        errors = Object.values(readWorkbook(f)).flat().map(r => Object.values(r).join(' | '));
+      }
+      await upDialog().getByRole('button', { name: /^(Close|Cancel|×)$/ }).first().click().catch(() => page.keyboard.press('Escape'));
+      await k.settle(1500);
+      return { text: text.replace(/Upload inventory activities[\s\S]*?Download template/, '').slice(0, 300), errors };
+    };
+    const handBalance = async () => { await openTab(); await openPanel(); const v = await onHand(); return v; };
+    const tagged = id => `${TAG} ${id}`;
+
+    const u19 = await run.scenario(meta('INV-REG-19', 'Upload with optional columns blank', 'Positive'), async s => {
+      await s.step('Inventory tab › site › "Upload" › "Download template" → sheet "Inventory Template"; a schedule line of the material is read for the rows', () => prepareUpload(s), { critical: true });
+      await s.step(`Upload one row: Loss, 1 × ${MATERIAL} from ${LOC_A}, UoM / Supplier / Comments blank → saved; ON HAND falls`, async () => {
+        const before = await handBalance();
+        const r = await uploadRows(`${STAMP}-u19`, [upRow({ action: 'Loss', qty: 1 })]); s.observe(JSON.stringify(r).slice(0, 500));
+        expect(r.errors, `no error file (${r.text})`).toBeNull();
+        expect(r.text, 'upload saved').toMatch(/All rows were valid and have been saved/i);
+        await k.settle(3000); const after = await handBalance(); s.observe(`on hand ${before} → ${after}`);
+        expect(after).toBeLessThan(before);
+      }, { attempts: 1 });
+    });
+    if (u19 && u19.status === 'Passed') {
+      await run.scenario(meta('INV-REG-17', 'Upload applies rows top to bottom', 'Positive'), async s => {
+        await s.step(`Upload two rows (Issue To Construction 1 "${tagged('U17a')}", Loss 1 "${tagged('U17b')}") → saved; ON HAND falls by both; History lists both comments`, async () => {
+          const before = await handBalance(); const pack = await packSize();
+          const r = await uploadRows(`${STAMP}-u17`, [upRow({ action: 'Issue To Construction', qty: 1, comments: tagged('U17a') }), upRow({ action: 'Loss', qty: 1, comments: tagged('U17b') })]);
+          s.observe(JSON.stringify(r).slice(0, 500));
+          expect(r.errors, `no error file (${r.text})`).toBeNull();
+          await openTab(); await openPanel();
+          await expect.poll(async () => (await historyText()).includes(tagged('U17a')) && (await historyText()).includes(tagged('U17b')), { timeout: 30000 }).toBe(true);
+          const after = await onHand(); s.observe(`on hand ${before} → ${after} (pack ${pack})`);
+          if (pack) expect(before - after).toBe(2 * pack); else expect(after).toBeLessThan(before);
+        }, { attempts: 1 });
+      });
+      await run.scenario(meta('INV-REG-16', 'Upload is all-or-nothing', 'Negative'), async s => {
+        await s.step(`Upload Loss 1 ("${tagged('U16')}") + Loss 999,999 → not saved ("nothing saved" / error file with a valid-not-saved row and a stock error); ON HAND unchanged`, async () => {
+          const before = await handBalance();
+          const r = await uploadRows(`${STAMP}-u16`, [upRow({ action: 'Loss', qty: 1, comments: tagged('U16') }), upRow({ action: 'Loss', qty: 999999, comments: tagged('U16') })]);
+          s.observe(JSON.stringify(r).slice(0, 700));
+          expect(r.errors, 'error file offered').toBeTruthy();
+          up.errorRows = r.errors;
+          await openTab(); await openPanel();
+          expect(await onHand(), 'nothing saved').toBe(before);
+          expect(await historyText(), 'valid row not saved').not.toContain(tagged('U16'));
+        }, { attempts: 1 });
+      });
+      await run.scenario(meta('INV-REG-18', 'Upload available stock matches the form', 'Positive'), async s => {
+        await s.step(`Error file of INV-REG-16 → the stock figure it gives for ${LOC_A} matches the Issue form's balance of ${LOC_A} (after the row above it)`, async () => {
+          expect(up.errorRows, 'INV-REG-16 error file').toBeTruthy();
+          await openTab(); await openPanel(); await activity('Issue');
+          const bal = (await balances()).find(b => b.name === LOC_A).qty; const pack = await packSize(); await cancelForm();
+          const line = up.errorRows.find(r => /available|enough|stock/i.test(r) && /999999|999,999/.test(r)) || up.errorRows.find(r => /available|enough/i.test(r)) || '';
+          const avail = num((line.match(/([\d,.]+)\s*(available|on hand|in stock)/i) || line.match(/(available|stock)[^\d]*([\d,.]+)/i) || [])[1] || (line.match(/(available|stock)[^\d]*([\d,.]+)/i) || [])[2]);
+          s.observe(`error row: ${line.slice(0, 200)} · form ${LOC_A} ${bal} · pack ${pack}`);
+          const expected = [bal - (pack || 0), pack ? bal / pack - 1 : null, bal].filter(v => v !== null);
+          expect(expected, `upload "available" ${avail} vs form balance ${bal}`).toContain(avail);
+        });
+      });
+    } else for (const id of ['INV-REG-17', 'INV-REG-16', 'INV-REG-18']) run.skip(meta(id, 'Depends on the upload template (INV-REG-19)', 'Regression'), 'INV-REG-19 did not pass');
+
+    // ---------------- GRN → inventory (INV-REG-01 / 21), automated 2 Dec 2026 ----------------
+    // One run submittal "INV <stamp>" with a White_Cement component (10, PO) → delivery of 2 (1 damaged) taken to GRN.
+    // INV-REG-01: on hand rises and History lists the receipt. INV-REG-21: "Received" rises by more than "On hand"
+    // (damaged units are counted as received but are not usable stock).
+    const grn = await run.scenario(meta('INV-REG-01', 'GRN creates an incoming load', 'Integration'), async s => {
+      const { poToday } = require('./support/pl-flow');
+      const digits = STAMP.replace('-', ''); shared.grnSub = `INV${digits}`; shared.grnDesc = `INV ${STAMP} grn`;
+      await s.step(`Inventory tab → ${MATERIAL} row recorded (On hand, Received) before the delivery`, async () => {
+        await openTab(); await closePanel(); await siteSelect().selectOption({ label: SITE || 'Location 1' }).catch(() => null); await k.settle(2000);
+        shared.grnBefore = await rowData(MATERIAL); s.observe(JSON.stringify(shared.grnBefore));
+      }, { critical: true });
+      await s.step(`Procurement Log › "Add Submittal" ${shared.grnSub} (${MATERIAL}) › component QTY 100 Pounds with PO → delivery of 2 items (1 damaged; 1 item = 25 Pounds) › checklist › receive › GRN`, async () => {
+        await k.openLog();
+        await k.addSubmittal({ spec: `${shared.grnSub}-SPEC`, description: shared.grnDesc, scheduleId: digits.slice(-8), number: shared.grnSub, supplier: process.env.SCP_INV_SUPPLIER || 'CKW10000020', materials: [MATERIAL] });
+        await k.toast('Submittal added successfully');
+        await k.openLog(); await k.search(shared.grnSub); await k.openSubmittal(shared.grnDesc);
+        const t = new Date(); await k.addComponent({ rojDate: new Date(t.getFullYear(), t.getMonth(), t.getDate() + 14), qty: 100, po: `${shared.grnSub}-PO`, poDate: poToday() });
+        // Reopen the submittal fresh: the state left by "Add component" kept "Open component" from opening the drawer (2 Dec).
+        await k.openLog(); await k.search(shared.grnSub); await k.openSubmittal(shared.grnDesc);
+        const r = await k.deliverToGrn({ material: MATERIAL, qty: 2, good: 25, damage: 25, tag: TAG }); // conditions are in Pounds: 1 item = 25
+        s.observe(JSON.stringify(r));
+      }, { critical: true, attempts: 1 });
+      await s.step(`Inventory tab → ${MATERIAL}: On hand higher than before; History lists "Received into stock" today`, async () => {
+        await openTab(); await closePanel(); await siteSelect().selectOption({ label: SITE || 'Location 1' }).catch(() => null); await k.settle(2000);
+        await expect.poll(async () => num((await rowData(MATERIAL))['on hand']), { timeout: 60000 }).toBeGreaterThan(num(shared.grnBefore['on hand']));
+        shared.grnAfter = await rowData(MATERIAL); s.observe(JSON.stringify(shared.grnAfter));
+        await openPanel(); expect(await historyText()).toMatch(/Received into stock/);
+      });
+    });
+    if (grn && grn.status === 'Passed') await run.scenario(meta('INV-REG-21', 'Damaged units counted as received', 'Integration'), async s => {
+      // REQ-INV-004 / PL-R16: units delivered damaged still enter stock (Incoming Load = delivered QTY incl. damaged).
+      // GRN of 2 items = 50 Pounds (good 25 + damaged 25) → On hand must rise by the full 50, not only the good 25.
+      await s.step('Grid deltas of the GRN (2 items = 50 Pounds; good 25, damaged 25) → "On hand" rose by the full 50 (damaged units enter stock)', async () => {
+        const dr = num(shared.grnAfter.received) - num(shared.grnBefore.received);
+        const dh = num(shared.grnAfter['on hand']) - num(shared.grnBefore['on hand']);
+        s.observe(`received +${dr}, on hand +${dh}`);
+        expect(dh, 'damaged units entered stock with the good ones').toBe(50);
+      });
+    });
+    else run.skip(meta('INV-REG-21', 'Damaged units counted as received', 'Integration'), 'INV-REG-01 (the GRN) did not pass');
+
+    // ---------------- PM-REG-INV-06 Breach notification (2 Dec 2026, heavy data: runs here, not on NRVC_Hall) ----------------
+    // Project Management › Inventory Control › "Add Rule": White Cement, Min = the location balance minus half a pack,
+    // Max well above, "Notify on min balance breach" → a Loss of 1 item takes the location below Min → a notification.
+    // The rule is deleted at the end.
+    // Deletes the White_Cement rule on Inventory Control: ⋮ = right-most clickable element on the rule's line → "Delete" →
+    // confirm; true when the rule is gone after a reload.
+    const deleteCementRule = async () => {
+      await page.goto('/inventory-control', { waitUntil: 'domcontentloaded' }); await k.settle(3000);
+      const name = main.getByText(/^White.?Cement$/).first();
+      if (!(await name.isVisible().catch(() => false))) return true;
+      const accept = d => d.accept().catch(() => null); page.on('dialog', accept);
+      try {
+        await main.locator('div').filter({ has: page.getByText(/^White.?Cement$/) }).filter({ has: page.getByRole('img', { name: 'Menu' }) }).last()
+          .getByRole('img', { name: 'Menu' }).first().click(); await k.settle(1200); // ⋮ = <img alt="Menu">; menu "Edit / Delete"
+        await page.getByRole('menuitem', { name: /Delete/i }).or(page.getByText(/^Delete$/)).first().click({ timeout: 10000 });
+        await k.settle(1200);
+        const yes = page.locator('div.fixed.inset-0, [role=dialog]').filter({ visible: true }).last().getByRole('button', { name: /^(Delete|Yes|Confirm|OK|Remove)$/i }).first();
+        if (await yes.isVisible().catch(() => false)) await yes.click();
+        await k.settle(2500); await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(3000);
+        return !(await main.getByText(/^White.?Cement$/).first().isVisible().catch(() => false));
+      } finally { page.off('dialog', accept); }
+    };
+    await run.scenario({ ...meta('PM-REG-INV-06', 'Breach notification', 'Integration'), module: 'Project Management', submodule: 'Inventory Control' }, async s => {
+
+      let added = false;
+      try {
+        await s.step(`Inventory tab → balance of ${LOC_A} and the pack size read`, async () => {
+          await openTab(); await openPanel(); await activity('Loss');
+          shared.locBal = (await balances()).find(b => b.name === LOC_A).qty; shared.pack = await packSize() || 25; await cancelForm();
+          shared.siteBal = await onHand(); await closePanel();
+          s.observe(`${LOC_A} ${shared.locBal} · site on hand ${shared.siteBal} · pack ${shared.pack}`);
+          expect(shared.locBal).toBeGreaterThan(shared.pack);
+        }, { critical: true });
+        await s.step('Inventory Control › "Add Rule": White Cement, Min = balance − half a pack, Max = balance × 10, "Notify on min balance breach" On, "Add" → rule listed', async () => {
+          await page.goto('/inventory-control', { waitUntil: 'domcontentloaded' }); await k.settle(3000);
+          if (await main.getByText(/^White.?Cement$/).first().isVisible().catch(() => false)) {
+            s.observe(`left-over rule of an earlier run: ${(await main.innerText()).replace(/\s+/g, ' ').match(/Inventory Item[\s\S]{0,80}/)?.[0]} – deleted first`);
+            expect(await deleteCementRule(), 'left-over White_Cement rule deleted').toBe(true);
+          }
+          await main.getByRole('button', { name: 'Add Rule', exact: true }).click(); await k.settle(1500);
+          const f = page.locator('div.fixed.inset-0, [role=dialog]').filter({ visible: true }).filter({ hasText: 'Add Rule' }).last();
+          await f.getByRole('button', { name: /Choose Inventory Item/ }).click(); await k.settle(800);
+          await page.getByRole('option', { name: /White.?Cement/i }).first().click(); await k.settle(500);
+          const min = Math.round(shared.siteBal - shared.pack / 2), max = Math.round(shared.siteBal * 10); // the rule compares the site on-hand
+          await f.locator('input[type=number]').nth(0).fill(String(min)); await f.locator('input[type=number]').nth(1).fill(String(max));
+          await f.getByRole('button', { name: 'Add', exact: true }).click(); await k.settle(2500);
+          // The rules list is a card per rule (no table): "Inventory Item / Min Balance / Max Balance" + two switches
+          // under the "Notify on Min" / "Notify on Max" headings, and a ⋮ menu (Edit, Delete) at the right edge.
+          await expect(main.getByText(/^White.?Cement$/).first(), 'rule listed').toBeVisible({ timeout: 15000 }); added = true;
+          const rowY = async () => { const b = await main.getByText(/^White.?Cement$/).first().boundingBox(); return b.y + b.height / 2; };
+          const head = await main.getByText('Notify on Min', { exact: true }).first().boundingBox();
+          await page.mouse.click(head.x + head.width / 2, await rowY()); await k.settle(2000); // "Notify on Min" switch on
+          s.observe(`rule: min ${min}, max ${max} · ${(await main.innerText()).replace(/\s+/g, ' ').match(/Inventory Item[\s\S]{0,120}/)?.[0]}`);
+        }, { critical: true, attempts: 1 });
+        await s.step(`Inventory tab › Loss 1 × ${MATERIAL} from ${LOC_A} ("${caseTag('INV06')}") → the location falls below Min`, async () => {
+          await openTab(); await openPanel();
+          const r = await record('Loss', { tag: caseTag('INV06'), from: LOC_A }); s.observe(JSON.stringify(r));
+          expect(r.recorded, `loss recorded (${r.message})`).toBe(true);
+        }, { critical: true, attempts: 1 });
+        await s.step('Management Dashboard › Notifications (within 2 minutes) → a notification about White Cement / the min balance breach', async () => {
+          let rows = [];
+          await expect.poll(async () => {
+            await page.goto('/management-dashboard', { waitUntil: 'domcontentloaded' }); await k.settle(3000);
+            await main.getByRole('button', { name: /^Notifications(\s+\d+\+?)?$/ }).or(main.getByRole('tab', { name: /^Notifications/ })).last().click().catch(() => null); await k.settle(2500);
+            rows = (await main.locator('tbody tr, li').allInnerTexts()).map(t => t.replace(/\s+/g, ' ')).filter(t => /white.?cement/i.test(t) && !/over delivery|more than required/i.test(t) && /\b(min(imum)?\b|below|breach|threshold|low stock)/i.test(t)); // not "Incoming" (2 Dec: false match)
+            return rows.length;
+          }, { timeout: 120000, intervals: [15000] }).toBeGreaterThan(0).catch(() => null);
+          s.observe(rows.slice(0, 2).join(' ¦ ').slice(0, 300) || 'no breach notification found');
+          expect(rows.length, 'breach notification for White Cement').toBeGreaterThan(0);
+        });
+      } finally {
+        if (added) {
+          const gone = await deleteCementRule().catch(() => false); s.observe(`clean-up: run rule deleted ${gone}`);
+        }
+        if (false) {
+          const accept = d => d.accept().catch(() => null); page.on('dialog', accept);
+          try {
+            // ⋮ at the right edge of the card (an icon without a name), then "Delete" (checked 2 Dec 2026).
+            const t = await main.getByText(/^White.?Cement$/).first().boundingBox(); const m = await main.boundingBox();
+            if (t && m) { await page.mouse.click(m.x + m.width - 60, t.y + t.height / 2); await k.settle(1000); }
+            await page.getByText(/^Delete$/).first().click({ timeout: 10000 }).catch(() => null); await k.settle(1000);
+            const yes = page.locator('div.fixed.inset-0, [role=dialog]').filter({ visible: true }).last().getByRole('button', { name: /^(Delete|Yes|Confirm|OK|Remove)$/i }).first();
+            if (await yes.isVisible().catch(() => false)) await yes.click();
+            await k.settle(2000);
+          } finally { page.off('dialog', accept); }
+        }
+      }
+    });
+
     for (const [id, title, why] of [
-      ['INV-REG-01', 'GRN creates an incoming load', ONE], ['INV-REG-03', 'Loss', ONE], ['INV-REG-04', 'Return reduces stock and writes back to Procurement', ONE],
-      ['INV-REG-05', 'Manual incoming on a partial schedule', ONE], ['INV-REG-06', 'Incoming beyond the scheduled quantity rejected', 'Skipped (26 Nov 2026): a defect would save a second record (one-record rule); needs approval for a negative write'],
-      ['INV-REG-10', 'Move to the same location rejected', `Skipped (26 Nov 2026): ${config.projectName} has one storage location – "To location" offers only it; a defect would save a second record`],
-      ['INV-REG-11', 'Move between two locations', ONE], ['INV-REG-14', 'Schedule must match the submittal', 'Covered by INV-REG-13 (the schedule list follows the chosen submittal)'],
-      ['INV-REG-16', 'Upload is all-or-nothing', ONE], ['INV-REG-17', 'Upload applies rows top to bottom', ONE], ['INV-REG-18', 'Upload available stock matches the form', ONE],
-      ['INV-REG-19', 'Upload with optional columns blank', ONE], ['INV-REG-21', 'Damaged units counted as received', ONE],
-      ['INV-REG-23', 'Site isolation', `Covered by INV-SMK-03 (site filter); ${config.projectName} has a single site`],
+      ['INV-REG-14', 'Schedule must match the submittal', 'Covered by INV-REG-13 (the schedule list follows the chosen submittal)'],
       ['INV-REG-25', 'Activity date picker', 'Retired (26 Nov 2026): the new forms have no date field – activities are "Dated today"']
     ]) run.skip(meta(id, title, 'Regression'), why);
   } });

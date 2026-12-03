@@ -226,7 +226,29 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
       });
     });
     // 13 Nov 2026 triage (user): skipped – the app does not let a supplier with an invalid email be created.
-    run.skip(slm('SL-REG-04', 'Invalid email gets an app message', 'Negative'), 'Skipped on user triage 13 Nov 2026: the system does not allow a supplier to be created with an invalid email');
+    // User 2 Dec 2026: "should not allow to create an invalid email for supplier" – automated as a negative case.
+    await run.scenario(slm('SL-REG-04', 'Invalid email is not accepted', 'Negative'), async s => {
+      const bad = `Inv Email ${RUN}`;
+      await s.step(`Supplier List › "Add Supplier": Supplier Name "${bad}", all other fields valid, Contact Email "not-an-email", "Save" → the form stays open with a message (app or browser), no success toast`, async () => {
+        await slOpen();
+        await supplierForm(bad, { email: 'not-an-email' });
+        await page.waitForTimeout(2000);
+        const f = page.locator('form').filter({ has: page.locator('input[name="supplierName"]') }).last();
+        const stillOpen = await f.isVisible().catch(() => false);
+        const browserMsg = await f.locator('input[name="contactEmail"]').evaluate(e => e.validationMessage || '').catch(() => '');
+        const appMsg = (await f.innerText().catch(() => '')).match(/[^.\n]*(valid|invalid)[^.\n]*e-?mail[^.\n]*|[^.\n]*e-?mail[^.\n]*(valid|invalid)[^.\n]*/i)?.[0] || '';
+        const toast = await anyToast();
+        s.observe(`form ${stillOpen ? 'open' : 'closed'} · app message: ${appMsg || '(none)'} · browser message: ${browserMsg || '(none)'} · toast: ${toast || '(none)'}`);
+        expect(toast, 'no success toast').not.toMatch(/added successfully/i);
+        expect(stillOpen, 'form stays open').toBe(true);
+        expect(Boolean(appMsg || browserMsg), 'a message about the e-mail').toBe(true);
+        await page.getByRole('button', { name: 'Cancel', exact: true }).last().click().catch(() => page.keyboard.press('Escape'));
+      }, { critical: true });
+      await s.step(`Supplier List › search "${bad}" → not listed`, async () => {
+        await slOpen(); await slSearch(bad);
+        await expect(supRow(bad), `${bad} not created`).toHaveCount(0, { timeout: 10000 });
+      });
+    });
     const addedToast = async () => { await expect.poll(anyToast, { timeout: 15000, message: 'No "added successfully" toast after Save' }).toMatch(/added successfully/i); return anyToast(); };
     const added = await run.scenario(slm('SL-REG-02', 'Add supplier', 'Positive'), async s => {
       await s.step(`Supplier List › "Add Supplier": enter Supplier Name ${SUP}, address (1 Test Street, Chennai, Tamil Nadu, 600001, India), contact details, "Save" once → success toast "… added successfully"`, async () => { await slOpen(); await supplierForm(SUP); s.observe(`Toast: ${await addedToast()}`); }, { critical: true, attempts: 1 });
@@ -396,7 +418,7 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
     // summary table first and then the inspections (the table with "Outcome"). The FDI cases use the inspection rows.
     const fdiOpen = async () => {
       await open('/first-delivery-inspections', FDI);
-      const group = main.getByRole('checkbox', { name: 'Group by material category' });
+      const group = main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i });
       if (await group.isChecked().catch(() => false)) { await group.uncheck(); await k.settle(2500); }
     };
     const fdiTable = () => main.locator('table').filter({ has: page.getByRole('columnheader', { name: 'Outcome' }) }).first();
@@ -406,15 +428,17 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
     // Status, Assigned To (inspector email) and delivery dates. The inspection rows are the table with the "Outcome" column.
     await run.scenario(meta('FDI-REG-04', FDI, 'Filters narrow rows', 'Positive'), async s => {
       const inspections = () => main.locator('table').filter({ has: page.getByRole('columnheader', { name: 'Outcome' }) }).first().locator('tbody tr').filter({ has: page.locator('td') }).filter({ hasNotText: /^\s*No (inspections?|results|data)/i }); // the empty state is a row too
-      const group = () => main.getByRole('checkbox', { name: 'Group by material category' });
+      const group = () => main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i });
       // the list fills in steps (1 row, then all): a count is taken once three reads 2 s apart agree
       const stable = async () => { const seen = []; for (const end = Date.now() + 40000; Date.now() < end;) { seen.push(await inspections().count()); const l = seen.slice(-3); if (l.length === 3 && l[0] > 0 && l.every(v => v === l[0])) return l[0]; await page.waitForTimeout(2000); } return seen.pop(); };
+      const tileTotal = async () => Number(((await main.innerText()).match(/INSPECTIONS\s+([\d,]+)/i) || [])[1]?.replace(/,/g, '') || NaN);
+      const settled = async () => { const t = await tileTotal(); if (Number.isFinite(t) && t > 0) await expect.poll(() => inspections().count(), { timeout: 60000 }).toBe(t).catch(() => null); return stable(); };
       let all = 0;
       try {
         await s.step(`First Delivery Inspections: untick "Group by material category" → the inspection list (Material, Category, Supplier, Submittal, Delivery Date, Assigned To, Status, Outcome) is shown`, async () => {
           await fdiOpen(); await page.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => null);
           if (await group().isChecked().catch(() => false)) { await group().uncheck(); await k.settle(2000); }
-          all = await stable(); s.observe(`${all} inspection rows`);
+          all = await settled(); s.observe(`${all} inspection rows`);
           expect(all, 'Inspection rows listed').toBeGreaterThan(0);
         }, { critical: true });
         await s.step(`Status filter "All Statuses" › "Inspection Completed" → only completed inspections listed; back to "All Statuses" → original row count returns`, async () => {
@@ -424,13 +448,13 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
           await expect.poll(async () => (await inspections().allInnerTexts()).every(t => /Completed/i.test(t)), { message: 'Status filter leaves other statuses listed', timeout: 15000 }).toBe(true);
           s.observe(`"${opt}": ${await inspections().count()} of ${all} rows`);
           await sel.selectOption({ index: 0 }); await k.settle(1500);
-          expect(await stable(), 'rows after "All Statuses"').toBe(all);
+          expect(await settled(), 'rows after "All Statuses"').toBe(all);
         });
         await s.step(`"Assigned To": type "zz-nobody@example.com" in "Inspector email" → "No inspections found."; clear the field → rows return`, async () => {
           await main.getByPlaceholder('Inspector email').fill('zz-nobody@example.com'); await k.settle(1500);
           await expect(main.getByText(/No inspections found/i).first()).toBeVisible({ timeout: 15000 });
           await main.getByPlaceholder('Inspector email').fill(''); await k.settle(1500);
-          expect(await stable(), 'rows after clearing the email').toBe(all);
+          expect(await settled(), 'rows after clearing the email').toBe(all);
         });
       } finally {
         if (!(await group().isChecked().catch(() => true))) { await group().check().catch(() => null); await k.settle(1000); } // restore the default view
@@ -774,7 +798,7 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
       // 24 Nov 2026 redesign: International Shipments has no per-row status select any more – the status comes from
       // ShipsGo tracking and a row offers only "Edit" (container / BoL / shipping line) and "Track". Skipped until the
       // client confirms that manual status changes were removed (client question 9).
-      const SHP_STATUS = 'Skipped (25 Nov 2026): no manual status control since the redesign – status updates come from ShipsGo tracking; awaiting client confirmation (question 9)';
+      const SHP_STATUS = 'Not applicable (checked 2 Dec 2026, user: "automatically it will come, try a manual update"): the page states "status updates from ShipsGo tracking" and offers no manual status control (only the "All statuses" filter; a shipment row opens no editable detail) – a status change cannot be made by a user';
       run.skip(meta('SHP-REG-05', SHP, 'Status change persists', 'Positive'), SHP_STATUS);
       run.skip(meta('SHP-REG-06', SHP, 'Status change confirmation', 'Positive'), SHP_STATUS);
       await run.scenario(meta('SHP-REG-08', SHP, 'Required Date from procurement', 'Integration'), async s => {
@@ -818,9 +842,12 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
         const unread = main.getByRole('checkbox').or(main.getByText('Unread', { exact: true })).first();
         if (await unread.isVisible().catch(() => false)) { await unread.click(); await k.settle(1000); }
         const before = await counter('Notifications');
+        const unreadTexts = async () => (await k.rows().filter({ has: page.locator('img[alt="Mark as read"]') }).allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
+        const firstText = (await unreadTexts())[0];
         await k.rows().first().locator('img[alt="Mark as read"]').click();
         await toast('Marked as read!');
-        await expect.poll(() => counter('Notifications')).toBe(before - 1);
+        if (before >= 99) { s.observe(`counter shows ${before} (capped at 99+) – checked on the row instead`); await expect.poll(async () => (await unreadTexts()).filter(t => t === firstText).length, { timeout: 10000, message: 'the marked row is no longer listed as unread' }).toBeLessThan((await unreadTexts()).filter(t => t === firstText).length + 1); await expect.poll(async () => (await unreadTexts())[0] !== firstText, { timeout: 10000, message: 'the marked row is no longer the first unread row' }).toBe(true); }
+        else await expect.poll(() => counter('Notifications')).toBe(before - 1);
       });
     });
     await run.scenario(meta('DSH-REG-03', DSH, 'Unread toggle', 'Positive'), async s => {
@@ -830,9 +857,13 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
       await s.step(`Management Dashboard › "Notifications": click "Mark all as read on this page" → tab counter decreases (before and page row count noted)`, async () => {
         await tab('Notifications').click(); await k.settle(1000);
         const before = await counter('Notifications'); const rows = await k.rows().count();
+        const unreadTexts = async () => (await k.rows().filter({ has: page.locator('img[alt="Mark as read"]') }).allInnerTexts()).map(t => t.replace(/\s+/g, ' ').trim());
+        const pageBefore = await unreadTexts();
         await main.getByText('Mark all as read on this page').first().click(); await k.settle(2000);
-        s.observe(`${before} − ${rows}`);
-        await expect.poll(() => counter('Notifications')).toBeLessThan(before);
+        s.observe(`${before} − ${rows} (unread rows on the page before: ${pageBefore.length})`);
+        // counter capped at 99+: the rows that were on the page must no longer be listed as unread
+        if (before >= 99) await expect.poll(async () => { const now = await unreadTexts(); return pageBefore.filter(t => now.includes(t)).length; }, { timeout: 10000, message: 'rows of the page still unread' }).toBeLessThan(Math.max(pageBefore.length, 1));
+        else await expect.poll(() => counter('Notifications')).toBeLessThan(before);
       });
     });
     const events = [
@@ -874,9 +905,53 @@ test('Remaining modules – regression', async ({ page, browserName }) => {
       });
     }
     // No-skip rule (27 Nov 2026): a case waiting on the dev team runs and fails with the question until it is answered.
+    // Dev team answer Q47 (2 Dec 2026): Celery (UTC) jobs at 05:29 IST (threshold alerts) and 05:45 IST
+    // (check_lead_time_confirmed – the main source; alert_inv_balance) write the dashboard rows. Rows are upserted (one per
+    // submittal line per kind), so the batch shows as rows updated today between 05:25 and 06:15 IST:
+    //   Alert "Last date for Lead Time Confirmation …"  – not confirmed, today > LPCD (ROJ − confirmation weeks)
+    //   Alert "Last date for PO has passed …"            – confirmed, no PO, today > LPOD (ROJ − lead time)
+    //   Alert "Expected delivery … past ROJ"             – ordered at risk, PO date + lead time > ROJ
+    //   Notification "Lead Time has not yet been Confirmed …" – not confirmed, before LPCD
+    //   Notification "Lead Time for Item … Required on Site …" – confirmed, no PO, before LPOD
+    // API: GET /api/notification_system/list_notifications/?notification_type=alert|notification&project_id=&from_date=&to_date=&added_by=
     await run.scenario(meta('DSH-REG-10', DSH, 'Daily alert batch', 'Integration'), async s => {
-      await s.step('Daily alert batch (05:00–06:00 IST) → the alerts it creates are listed in Management Dashboard › Alerts', async () => {
-        throw new Error('Question to the dev team (no-skip rule, 27 Nov 2026): which alerts does the 05:00–06:00 IST batch create, and for which conditions? Without a defined result this check cannot pass. (A met alert rule is checked by PL-REG-ALR-05.)');
+      const { sessionApi } = require('./support/session-api');
+      const api = sessionApi(page);
+      const BATCH = { alert: /^(Last date for Lead Time Confirmation|Last date for PO has passed|Expected delivery) for Item/, notification: /^Lead Time (has not yet been Confirmed|for Item .+ Required on Site)/ };
+      const istToday = new Date(Date.now() + 5.5 * 3600e3).toISOString().slice(0, 10);
+      const inWindow = iso => { const ist = new Date(new Date(iso).getTime() + 5.5 * 3600e3); const m = ist.getUTCHours() * 60 + ist.getUTCMinutes(); return ist.toISOString().slice(0, 10) === istToday && m >= 5 * 60 + 25 && m <= 6 * 60 + 15; };
+      const batchRows = async type => {
+        const ref = await api.project();
+        const from = new Date(Date.now() - 14 * 864e5).toISOString().slice(0, 10);
+        const r = await api.get(`/api/notification_system/list_notifications/?notification_type=${type}&project_id=${ref}&from_date=${from}&to_date=${istToday}&added_by=${encodeURIComponent(config.username)}`);
+        expect(r.status, `list_notifications (${type})`).toBe(200);
+        return (Array.isArray(r.data) ? r.data : []).filter(a => inWindow(a.updated_at));
+      };
+      let pick = {};
+      const kinds = rows => { const k = {}; rows.forEach(a => { const m = (a.info || '').match(/^(Last date for Lead Time Confirmation|Last date for PO has passed|Expected delivery|Lead Time has not yet been Confirmed|Lead Time for Item)/); const key = m ? m[1] : (a.info || '').slice(0, 40); k[key] = (k[key] || 0) + 1; }); return JSON.stringify(k); };
+      await s.step(`API › alerts of ${config.projectName} updated today 05:25–06:15 IST → at least one; each is a lead-time / PO alert of the batch`, async () => {
+        const rows = await batchRows('alert');
+        s.observe(`${rows.length} alert(s) updated by the batch today: ${kinds(rows)}`);
+        // The 05:29 IST threshold job (create_alert_schedule) names its alerts after the user's alert rule (e.g.
+        // "PLS2612011705 alert"), so rows without a lead-time / PO text are recorded as threshold alerts, not failed.
+        const leadPo = rows.filter(a => BATCH.alert.test(a.info || ''));
+        const threshold = rows.filter(a => !BATCH.alert.test(a.info || ''));
+        s.observe(`lead-time / PO alerts ${leadPo.length}; threshold-rule alerts ${threshold.length}${threshold.length ? `: ${threshold.slice(0, 5).map(a => (a.info || '').slice(0, 40)).join(' | ')}` : ''}`);
+        expect(leadPo.length, 'lead-time / PO alerts written by the 05:45 IST batch today').toBeGreaterThan(0);
+        pick = rows.find(a => /^Last date for/.test(a.info || '')) || rows[0];
+      }, { critical: true });
+      await s.step(`API › notifications updated today 05:25–06:15 IST → at least one "Lead Time has not yet been Confirmed" / "Lead Time for Item … Required on Site"`, async () => {
+        const rows = (await batchRows('notification')).filter(a => BATCH.notification.test(a.info || ''));
+        s.observe(`${rows.length} batch notification(s): ${kinds(rows)}`);
+        expect(rows.length, 'lead-time notifications written by the batch today').toBeGreaterThan(0);
+      });
+      await s.step('Management Dashboard › "Alerts" tab: read filter "All", search the item of one batch alert → the alert is listed', async () => {
+        const item = ((pick.info || '').match(/for Item (.+?) connected with/) || [])[1] || '';
+        const keyword = item.split(/\s+/).slice(0, 3).join(' ');
+        await dash(); await tab('Alerts').click(); await k.settle(1000);
+        const text = await searchTab(keyword);
+        s.observe(`searched "${keyword}" for: ${(pick.info || '').slice(0, 120)}`);
+        expect(text).toMatch(new RegExp(`${(pick.info || '').slice(0, 30).replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
       });
     });
     await run.scenario(meta('DSH-REG-11', DSH, 'View in Procurement Log', 'Integration'), async s => {

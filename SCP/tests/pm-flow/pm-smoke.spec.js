@@ -112,7 +112,20 @@ test('Project Management – Smoke', async ({ page, browserName }) => {
         await visible(main.getByRole('button', { name: /^(Submit|Update)$/ }), 'Submit / Update button');
       });
     });
-    run.skip(meta('PM-SMK-004', 'Integrations › TheLink Integration', 'TheLink Integration page loads'), 'Deferred: no TheLink access, out of scope for now (R7)');
+    // User 2 Dec 2026: TheLink uses the staging access link. Read-only smoke: the page and its credential sections load and
+    // the credential state is recorded; linking the project needs the staging Base URL + API key + team ID (not saved here).
+    await run.scenario(meta('PM-SMK-004', 'Integrations › TheLink Integration', 'TheLink Integration page loads'), async s => {
+      await s.step(`Left menu › Project Management › Integrations › "TheLink Integration" → page opens`, () => navigator.open('TheLink Integration'), { critical: true });
+      await s.step('TheLink Integration: look at the page → heading "TheLink.ai Integration", sections "Platform default", "This project\'s override" (API Key, Base URL, "Save project override" – not clicked) and "Project mapping & file upload"; credential state recorded', async () => {
+        await visible(main.getByRole('heading', { name: 'TheLink.ai Integration' }), 'TheLink.ai Integration heading');
+        for (const h of ['Platform default', "This project's override", 'Project mapping & file upload']) await visible(main.getByRole('heading', { name: h }), h);
+        await visible(main.getByPlaceholder('Paste a project-specific API key'), 'API Key field');
+        await visible(main.getByRole('button', { name: 'Save project override', exact: true }), 'Save project override');
+        const text = (await main.innerText()).replace(/\s+/g, ' ');
+        s.observe((text.match(/In effect for this project:[^.]*\./) || [''])[0] || (/isn't linked to TheLink yet/i.test(text) ? 'Project not linked to TheLink yet' : 'Linked'));
+        expect(text, 'no error message').not.toMatch(/something went wrong|failed to load/i);
+      });
+    });
     await run.scenario(meta('PM-SMK-005', 'Integrations › XER Import', 'XER Import page loads'), async s => {
       await s.step(`Left menu › Project Management › Integrations › "XER Import" → page opens`, () => navigator.open('XER Import'), { critical: true });
       await s.step(`XER Import page: look at heading, plan list, button and prompt → "XER Plan Import" heading, "Plans" list, "Import Plan" button and "Select a plan or import a new .xer / .xml file" prompt visible`, async () => {

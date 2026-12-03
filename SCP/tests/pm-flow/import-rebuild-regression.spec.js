@@ -107,6 +107,17 @@ test('Import, Rebuild and Messages – regression', async ({ page, browserName }
         R.t = { sub: pick[0], mat: pick[1], qty: Number(String(pick[2]).replace(/[^\d.]/g, '')) };
         s.observe(JSON.stringify(R.t));
       }, { critical: true });
+      // Staging release of 2 Dec 2026: Excel Import only updates Procore submittals ("Submittal … is not in Procore" for a
+      // Manual one); NeuralRays_Demo has only Manual submittals. Record whether the target can be updated at all.
+      await s.step('The target with its own quantity › Preview → can it be updated ("1 to update"), or is it "not in Procore"?', async () => {
+        await upload(s, csv('xi-target.csv', [[R.t.sub, R.t.mat, R.t.qty]], 'Submittal No,Material Name,Quantity'), 1);
+        await main.getByRole('button', { name: 'Preview' }).click(); await k.settle(4000);
+        const pv = clean(await main.innerText());
+        R.t.updatable = /0 to create · 1 to update · 0 rejected/.test(pv);
+        R.t.notProcore = pv.includes(`Submittal ${R.t.sub} is not in Procore`);
+        s.observe(`${R.t.sub}: ${R.t.updatable ? 'can be updated' : R.t.notProcore ? 'not in Procore – Excel Import cannot update it' : 'not updatable'}`);
+        await go('/excel-import'); // never imported
+      });
     });
     const importTarget = async (s, file) => {
       await upload(s, file, 1);
@@ -117,7 +128,11 @@ test('Import, Rebuild and Messages – regression', async ({ page, browserName }
       s.observe(`preview: ${summary} · ${pv.slice(pv.indexOf('Rows that need attention'), pv.indexOf('Rows that need attention') + 200)}`);
       return summary;
     };
-    await run.scenario(meta('XI-REG-04', 'Excel Import', 'Import adds detail to an existing Procore submittal (update, never create)', 'Positive'), async s => {
+    // XI-REG-03 records whether the target can be updated: NeuralRays_Demo holds Manual submittals only, and since the 2 Dec
+    // 2026 release Excel Import updates Procore submittals only – then there is nothing this case can update (data, not app).
+    if (R.t && R.t.notProcore) run.skip(meta('XI-REG-04', 'Excel Import', 'Import adds detail to an existing Procore submittal (update, never create)', 'Positive'),
+      `No Procore submittal on ${config.projectName}: the target ${R.t.sub} is Manual ("not in Procore"), and Excel Import only updates Procore submittals (2 Dec 2026 release). Needs a project with a Procore-synced submittal.`);
+    else await run.scenario(meta('XI-REG-04', 'Excel Import', 'Import adds detail to an existing Procore submittal (update, never create)', 'Positive'), async s => {
       if (!R.t) throw new Error('No target row (XI-REG-03)');
       await s.step(`Upload Submittal No / Material Name / Quantity / Model = ${'{'}target{'}'}, same quantity, Model "${TAG}" › Preview → "0 to create · 1 to update · 0 rejected" › Import → "0 created, 1 updated"`, async () => {
         const summary = await importTarget(s, csv('xi-t.csv', [[R.t.sub, R.t.mat, R.t.qty, TAG]], 'Submittal No,Material Name,Quantity,Model'));
@@ -131,10 +146,15 @@ test('Import, Rebuild and Messages – regression', async ({ page, browserName }
         expect(summary).toBe('0 to create · 1 to update · 0 rejected');
         await go('/excel-import'); // second upload is not imported
       });
-      await s.step('Bulk Upload Status (Project Management › Imports) lists the import of this run', async () => {
+      // Dev team answer Q51 (2 Dec 2026): Excel Import (/api/spade_import/…) keeps its own record and never writes to Bulk
+      // Upload Status (it is not in the upload-type list); nothing says this is deliberate and Excel Import has no other
+      // history screen – open for the product owner. Until decided, what the page lists is recorded, not asserted.
+      await s.step('Bulk Upload Status (Project Management › Imports) opens; whether it lists this Excel Import run is recorded (open for the product owner, dev team Q51)', async () => {
         await go('/bulk-upload-status', 6000);
-        const first = clean(await main.locator('tbody tr').first().innerText()); s.observe(first.slice(0, 200));
-        expect(first, 'Question to the dev team: Excel Import runs are not listed in Bulk Upload Status – should they be?').toMatch(/xi-t\.csv|Excel/i);
+        await expect(main.getByText(/something went wrong/i).first()).toBeHidden();
+        const first = clean(await main.locator('tbody tr').first().innerText().catch(() => ''));
+        const listed = /xi-t\.csv|Excel/i.test(first);
+        s.observe(`latest row: ${first.slice(0, 160)} · Excel Import run listed: ${listed ? 'yes' : 'no – Excel Import keeps its own record (dev team Q51); open for the product owner'}`);
       });
     });
 
@@ -153,15 +173,17 @@ test('Import, Rebuild and Messages – regression', async ({ page, browserName }
     // Gap 5 of the dev review "SCP Business Logic and Flow Changes" (27 Nov 2026): the import writes required quantity, unit,
     // ROJ, PO and lead time without the component edit validation. Each invalid value is uploaded alone for the EXISTING
     // Procore submittal + material found by XI-REG-03 and only previewed – nothing is imported (Preview only, then leave).
-    await run.scenario(meta('XI-GAP-05', 'Excel Import', 'Invalid quantity, unit, ROJ and lead time are rejected for an existing submittal (dev review gap 5)', 'Negative'), async s => {
+    const gap05 = meta('XI-GAP-05', 'Excel Import', 'Invalid quantity, unit, ROJ and lead time are rejected for an existing submittal (dev review gap 5)', 'Negative');
+    if (R.t && !R.t.updatable) run.skip(gap05, `Needs a Procore submittal on ${config.projectName}: since the 2 Dec 2026 release Excel Import only updates Procore submittals, and the target ${R.t.sub} is ${R.t.notProcore ? '"not in Procore" (Manual)' : 'not updatable'} – every row would be rejected for that reason, not for the value (waiting for Procore access)`);
+    else await run.scenario(gap05, async s => {
       if (!R.t) throw new Error('No target row (XI-REG-03)');
       const cases = [
         ['Quantity -5', 'Submittal No,Material Name,Quantity', [R.t.sub, R.t.mat, -5]],
-        ['Quantity 0', 'Submittal No,Material Name,Quantity', [R.t.sub, R.t.mat, 0]],
         ['Unit "ZZZ" (not a unit of the project)', 'Submittal No,Material Name,Quantity,Unit', [R.t.sub, R.t.mat, R.t.qty, 'ZZZ']],
         ['ROJ "31/02/2026" (no such date)', 'Submittal No,Material Name,Quantity,ROJ', [R.t.sub, R.t.mat, R.t.qty, '31/02/2026']],
         ['Lead time -2 weeks', 'Submittal No,Material Name,Quantity,Lead Time', [R.t.sub, R.t.mat, R.t.qty, -2]],
       ];
+      // User 2 Dec 2026: Quantity 0 for an existing submittal is NOT an issue – it is checked separately below as accepted.
       for (const [label, head, row] of cases) {
         await s.step(`Upload ${R.t.sub} / ${R.t.mat} with ${label} › Preview → the row is rejected or flagged ("1 rejected" or a message in "Rows that need attention"), not "1 to update"; leave without importing`, async () => {
           await upload(s, csv(`xi-gap-${cases.findIndex(c => c[0] === label)}.csv`, [row], head), 1);
@@ -175,6 +197,16 @@ test('Import, Rebuild and Messages – regression', async ({ page, browserName }
             `${label} would be imported without validation ("${summary}") – dev review gap 5`).toBe(true);
         });
       }
+      await s.step(`Upload ${R.t.sub} / ${R.t.mat} with Quantity 0 › Preview → accepted ("1 to update", not rejected – user decision 2 Dec 2026); leave without importing`, async () => {
+        await upload(s, csv('xi-gap-qty0.csv', [[R.t.sub, R.t.mat, 0]], 'Submittal No,Material Name,Quantity'), 1);
+        await main.getByRole('button', { name: 'Preview' }).click(); await k.settle(4000);
+        const pv = clean(await main.innerText());
+        const summary = (pv.match(/\d+ to create · \d+ to update · \d+ rejected/) || [])[0] || '(no summary)';
+        const attention = pv.includes('Rows that need attention') ? pv.slice(pv.indexOf('Rows that need attention'), pv.indexOf('Rows that need attention') + 220) : '';
+        s.observe(`Quantity 0: ${summary}${attention ? ` · ${attention}` : ''}`);
+        await go('/excel-import'); // never imported
+        expect(summary, 'Quantity 0 accepted for an existing submittal').toMatch(/1 to update · 0 rejected/);
+      });
     });
 
     // ================================================= Inventory Rebuild =================================================
@@ -233,11 +265,20 @@ test('Import, Rebuild and Messages – regression', async ({ page, browserName }
       });
     });
     await run.scenario(meta('MS-REG-03', 'Messages', 'Email or text suppliers, subcontractors and people', 'Positive'), async s => {
-      await s.step('Messages → compose and send a message to a project supplier → listed as sent', async () => {
-        const blocked = await main.getByRole('heading', { name: "Delivery Management isn't connected" }).isVisible().catch(() => false);
-        s.observe(blocked ? 'Delivery Management not connected on staging' : 'connected');
-        expect(blocked, 'Question to the dev / platform team: Messages needs Booking Integration connected on staging (a platform admin task)').toBe(false);
-      });
+      // Dev team answer Q52 (2 Dec 2026): Messages checks the Delivery Management connection (not "Booking Integration" –
+      // the help text is misleading). GET /api/messages/status/?project_id= gives the setup state, in order:
+      // not_connected (a global admin PUTs /api/dm/connection/ with the V4 shared secret – no screen),
+      // not_linked (Project Admin links the project to a V4 site in Integrations › Delivery Management),
+      // disabled (V4 site admin turns on Messaging), ready. V4 sends the email / SMS.
+      await s.step('GET /api/messages/status/ → state "ready" (Delivery Management connected, project linked, Messaging on)', async () => {
+        const { sessionApi } = require('./support/session-api');
+        const api = sessionApi(page);
+        const r = await api.get(`/api/messages/status/?project_id=${await api.project()}`);
+        const st = (r.data || {}).state || '';
+        const next = { not_connected: 'a global admin must PUT /api/dm/connection/ {api_base_url, app_url, shared_secret, enabled} – no screen; the secret must match V4 SCP_SHARED_SECRET', not_linked: 'a Project Admin links the project to a V4 site (Project Management › Integrations › Delivery Management)', disabled: 'a V4 site admin turns on Delivery Management › Settings › Messaging' }[st];
+        s.observe(`state "${st}"${next ? ` – next: ${next}` : ''}`);
+        expect(st, `Messages not set up on staging (state "${st}"): ${next || 'unknown state'}`).toBe('ready');
+      }, { critical: true });
     });
   } });
 });

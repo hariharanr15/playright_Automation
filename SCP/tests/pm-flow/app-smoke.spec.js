@@ -203,7 +203,7 @@ test('Remaining modules – smoke', async ({ page, browserName }) => {
       await s.step(`Sidebar › "First Delivery Inspections" → page opens`, () => open('/first-delivery-inspections', 'First Delivery Inspections'), { critical: true });
       await s.step(`First Delivery Inspections → KPI cards Inspections, Pending, Overdue; untick "Group by material category" → columns Material, Supplier, Submittal, Delivery Date, Assigned To, Status, Procore, Actions; at least 4 filter inputs/selects; grouping ticked again`, async () => {
         for (const t of ['INSPECTIONS', 'PENDING', 'OVERDUE']) await text(new RegExp(`^${t}$`, 'i'));
-        const group = main.getByRole('checkbox', { name: 'Group by material category' });
+        const group = main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i });
         if (await group.isChecked().catch(() => false)) { await group.uncheck(); await k.settle(2000); }
         await hasCols(['Material', 'Supplier', 'Submittal', 'Delivery Date', 'Assigned To', 'Status', 'Procore', 'Actions']);
         expect(await main.locator('select, input').count()).toBeGreaterThanOrEqual(4);

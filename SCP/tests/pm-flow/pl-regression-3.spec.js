@@ -128,8 +128,10 @@ test('Procurement Log – regression part 3', async ({ page, browserName }) => {
         await fresh(); await k.search(RUN.slice(0, 3));
         const h = main.getByRole('columnheader', { name: 'Submittal No' });
         const read = async () => k.rows().evaluateAll((rs, c) => rs.map(r => r.querySelectorAll('td')[c]?.innerText.trim() || ''), (await header()).indexOf('Submittal No'));
-        await h.click(); await k.settle(1200); const asc = await read();
-        await h.click(); await k.settle(1200); const desc = await read();
+        const sortedBy = async prev => { await h.click(); await k.settle(1200); let now = await read();
+          await expect.poll(async () => (now = await read()).join('|') !== prev.join('|'), { timeout: 20000, message: 'the rows re-ordered after the header click' }).toBe(true).catch(() => null);
+          await k.settle(800); return read(); };
+        const base = await read(); const asc = await sortedBy(base); const desc = await sortedBy(asc);
         const cmp = (a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' });
         const ordered = (list, sign) => list.every((v, i) => i === 0 || sign * cmp(list[i - 1], v) <= 0);
         s.observe(`${asc.length} rows per page; ascending ${asc[0]} … ${asc[asc.length - 1]}; descending ${desc[0]} … ${desc[desc.length - 1]}`);
@@ -712,13 +714,18 @@ test('Procurement Log – regression part 3', async ({ page, browserName }) => {
         // The dashboard came up blank once (1 Dec 2026): reload until its "Alerts" section button shows (max 2 reloads).
         const alertsTab = k.main.getByRole('button', { name: /^Alerts(\s+\d+\+?)?$/ }).first();
         for (let i = 0; i < 2 && !(await alertsTab.waitFor({ timeout: 10000 }).then(() => true, () => false)); i++) { await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(4000); }
-        await alertsTab.click(); await k.settle(2500);
         const found = [];
-        for (let p = 1; p <= 3 && !found.length; p++) {
-          if (p > 1) { const next = k.main.getByRole('button', { name: String(p), exact: true }).last(); if (!(await next.isVisible().catch(() => false))) break; await next.click(); await k.settle(1500); }
-          found.push(...(await k.main.locator('tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' ')).filter(t => t.includes(message)));
+        for (let round = 0; round < 2 && !found.length; round++) {
+          if (round) { await page.waitForTimeout(30000); await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(4000); await alertsTab.waitFor({ timeout: 20000 }).catch(() => null); }
+          await alertsTab.click(); await k.settle(2500);
+          const search = k.main.getByRole('searchbox').or(k.main.getByPlaceholder(/search/i)).first();
+          if (await search.isVisible().catch(() => false)) { await search.fill(String(RUN)); await k.settle(2500); }
+          for (let p = 1; p <= 10 && !found.length; p++) {
+            if (p > 1) { const next = k.main.getByRole('button', { name: String(p), exact: true }).last(); if (!(await next.isVisible().catch(() => false))) break; await next.click(); await k.settle(1500); }
+            found.push(...(await k.main.locator('tbody tr').allInnerTexts()).map(t => t.replace(/\s+/g, ' ')).filter(t => t.includes(message)));
+          }
         }
-        s.observe(found.length ? found[0].slice(0, 200) : 'not on the first 3 pages of Alerts');
+        s.observe(found.length ? found[0].slice(0, 200) : 'not in Alerts (searched / first 10 pages, looked twice 30 s apart)');
         expect(found.length, 'Met alert rule listed in Management Dashboard › Alerts').toBeGreaterThan(0);
       });
     });

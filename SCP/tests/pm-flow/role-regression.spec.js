@@ -342,15 +342,67 @@ test('Role-based access – regression (read-only)', async ({ page, browserName 
       ['PM-REG-ROLE-06', 'A role change applies to a signed-in user', 'Needs a role change; this suite only reads the configured access'],
       ['PM-REG-ROLE-10', 'Disabled FDI inspector', 'Covered by PM-REG-FDI-18 (needs an inspector login)'],
       ['PM-REG-ROLE-12', 'Role assigned at user creation (SCP)', 'Needs YOPmail invite acceptance (Cloudflare check, not bypassed)'],
-      ['PM-REG-ROLE-13', 'Org Admin creates a user in the portal', 'Expected (user, 22 Nov 2026): the Org Admin can create a user in the organisation admin portal. Creating a platform user is a write in the shared portal: awaiting approval (the new user could then be activated automatically through mail.tm)'],
       ['PM-REG-ROLE-22', 'Org Admin can create a project in any organization', 'Expected (user, 22 Nov 2026): the Org Admin can create projects in any organisation in the admin portal. The New Project form has no organisation field (Project Name, Region, Address, Project Owner e-mail, HubSpot link); creating a project cannot be undone: awaiting approval'],
-      ['PM-REG-ROLE-23', 'Project Admin limited to their associated organization', 'No Project-Admin-only account (the Project Admin account is a platform admin)'],
     ]) run.skip(meta(id, title, 'Role'), reason);
-    // No-skip rule (27 Nov 2026): runs and fails with the question until the dev team answers.
-    await run.scenario(meta('PM-REG-ROLE-09', 'Nav matches permission keys', 'Role'), async s => {
-      await s.step('Signed-in session permission list → every left-menu entry matches a permission key the role holds', async () => {
-        throw new Error('Question to the dev team (no-skip rule, 27 Nov 2026): where can the tests read the session permission list (SSO permission codes) of a signed-in user? New actions check role names (dev review 27 Nov), so the list is needed to compare the menu with the role.');
+    // PM-REG-ROLE-23 (automated 2 Dec 2026 with the Project-Admin-only account the user provided, SCP_PA_ONLY_* in .env).
+    const paOnly = config.accounts.projectAdminOnly || {};
+    if (!paOnly.username) run.skip(meta('PM-REG-ROLE-23', 'Project Admin limited to their associated organization', 'Role'), 'SCP_PA_ONLY_USERNAME / PASSWORD not set');
+    else await run.scenario(meta('PM-REG-ROLE-23', 'Project Admin limited to their associated organization', 'Role'), async s => {
+      const read = async acct => {
+        const ctx = await browser.newContext({ baseURL: config.baseUrl, viewport: { width: 1440, height: 900 } }).then(prepareContext);
+        const p = await ctx.newPage();
+        try {
+          await p.goto(config.loginUrl, { waitUntil: 'domcontentloaded' });
+          await new LoginPage(p).login(acct.username, acct.password);
+          await p.waitForURL(u => /platforms\/choose/i.test(u.pathname) || u.origin === new URL(config.baseUrl).origin, { timeout: 45000 });
+          const chooser = /platforms\/choose/i.test(p.url()) ? (await p.getByRole('link').allInnerTexts()).map(clean).filter(Boolean) : null;
+          if (chooser) await new PlatformChooserPage(p, config).openSupplyChainPlanner();
+          await p.waitForLoadState('networkidle', { timeout: 20000 }).catch(() => null);
+          const sel = new ProjectSelectorPage(p, config);
+          return { chooser, org: await sel.activeOrganizationName().catch(() => ''), projects: await sel.availableProjects() };
+        } finally { await ctx.close().catch(() => null); }
+      };
+      let pa; let admin;
+      await s.step('Sign in with the Project-Admin-only account (own browser context) → no "Voyage Control Admin" tile; header project list and organisation recorded', async () => {
+        pa = await read(paOnly);
+        s.observe(`${maskEmail(paOnly.username)}: ${pa.chooser ? `chooser ${pa.chooser.join(', ')}` : 'no platform chooser (opens the Supply Chain Planner directly)'} · organisation ${pa.org} · projects ${pa.projects.join(', ')}`);
+        expect((pa.chooser || []).includes('Voyage Control Admin'), 'Voyage Control Admin tile for a Project Admin').toBe(false);
+        expect(pa.projects.length, 'projects offered').toBeGreaterThan(0);
+      }, { critical: true });
+      await s.step('Platform admin account: header project list (all organisations) → the Project Admin\'s projects are a subset of it and fewer (limited to their organisation and assignments)', async () => {
+        admin = await read({ username: config.username, password: config.password });
+        s.observe(`admin: ${admin.projects.length} project(s); Project Admin: ${pa.projects.length}`);
+        for (const name of pa.projects) expect(admin.projects, `"${name}" is a project the platform admin also sees`).toContain(name);
+        expect(pa.projects.length, 'Project Admin sees fewer projects than the platform admin').toBeLessThan(admin.projects.length);
       });
+    });
+    // No-skip rule (27 Nov 2026): runs and fails with the question until the dev team answers.
+    // Dev team answer Q49 (2 Dec 2026): localStorage "userInfo" (SSO /sso/users/me/) › projects[ref = selectedProjectId]
+    // .role.permissions; a global admin has every permission; "Project Admin" = role name contains "admin". Menu gating
+    // (sidebar.tsx): Management Dashboard needs ALL of tasks:edit, tasks:list, notifications:edit, notifications:list,
+    // alerts:edit, alerts:list; Messages needs admin or messages:send. Routes are not gated (only the menu hides items).
+    await run.scenario(meta('PM-REG-ROLE-09', 'Nav matches permission keys', 'Role'), async s => {
+      const { signInOther } = require('./support/session-api');
+      const DASH = ['tasks:edit', 'tasks:list', 'notifications:edit', 'notifications:list', 'alerts:edit', 'alerts:list'];
+      const rules = [
+        ['Management Dashboard', x => x.globalAdmin || DASH.every(p => x.permissions.includes(p)), `all of ${DASH.join(', ')}`],
+        ['Messages', x => x.globalAdmin || /admin/i.test(x.role) || x.permissions.includes('messages:send'), 'admin role or messages:send']
+      ];
+      const accounts = [['Supplier', config.accounts.supplier], ['Subcontractor', config.accounts.subcontractor], ['Project-Admin-only', config.accounts.projectAdminOnly]].filter(([, a]) => a && a.username);
+      for (const [label, acct] of accounts) {
+        await s.step(`${label} account (own browser) › session permissions (userInfo › selected project › role.permissions) → left menu shows ${rules.map(r => `"${r[0]}"`).join(' and ')} exactly when the role allows it`, async () => {
+          const other = await signInOther(page, config, acct, label === 'Project-Admin-only' ? null : config.projectName);
+          try {
+            const x = await other.api.session();
+            const nav = await other.page.locator('aside, nav').first().innerText().catch(() => '');
+            const shown = name => new RegExp(`(^|\\n)\\s*${name}\\s*(\\n|$)`).test(nav);
+            const lines = rules.map(([name, allowed, why]) => ({ name, allowed: !!allowed(x), shown: shown(name), why }));
+            s.observe(`${maskEmail(acct.username)} on ${x.ref}: role "${x.role}", ${x.permissions.length} permission(s)${x.globalAdmin ? ', global admin' : ''} · ${lines.map(l => `${l.name}: allowed ${l.allowed}, shown ${l.shown}`).join(' · ')}`);
+            expect(x.permissions.length + (x.globalAdmin ? 1 : 0), 'permission list read from the session').toBeGreaterThan(0);
+            for (const l of lines) expect(l.shown, `${label}: "${l.name}" in the menu must follow ${l.why} (allowed ${l.allowed})`).toBe(l.allowed);
+          } finally { await other.ctx.close().catch(() => null); }
+        });
+      }
     });
   } });
 });

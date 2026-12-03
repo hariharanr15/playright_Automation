@@ -8,7 +8,8 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { runPmSuite } = require('./support/pm-flow');
-const { plKit } = require('./support/pl-flow');
+const { plKit, SUPPLIER, MATERIAL } = require('./support/pl-flow');
+const { waitForFdiRows } = require('./support/fdi-list');
 
 const SUITE = 'FDI settings regression';
 const MODULE = 'Project Management';
@@ -56,11 +57,16 @@ test('FDI settings – effect on the inspection form', async ({ page, browserNam
     const fdiRows = () => main.locator('table').filter({ has: page.getByRole('columnheader', { name: 'Outcome' }) }).first().locator('tbody tr').filter({ has: page.locator('td') });
     // Since 24 Nov 2026 the page opens grouped by material category; the inspection rows show only with the grouping unticked.
     const openList = async () => {
+      const once = async () => {
       await page.goto('/first-delivery-inspections', { waitUntil: 'domcontentloaded' }); await k.settle(2500);
       // a page load lets the app pick the newest (run-created) site in the header (OBS-INV-12): put the run site back
       if (await k.keepSite().catch(() => false)) await k.settle(1500);
-      const group = k.main.getByRole('checkbox', { name: 'Group by material category' });
+      const group = k.main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i });
       if (await group.isChecked().catch(() => false)) { await group.uncheck(); await k.settle(2000); }
+      };
+      await once();
+      // 2 Dec 2026: the list request can exceed the app's 10 s timeout ("No inspections found."): reopen until it loads.
+      await waitForFdiRows(page, once);
       await fdiRows().first().waitFor({ timeout: 30000 });
     };
     const freeRow = () => fdiRows().filter({ hasText: /Auditor Not Yet Assigned/i }).filter({ hasText: /Auto Fdi|Pld|Pl[tr]/i }).first();
@@ -163,6 +169,38 @@ test('FDI settings – effect on the inspection form', async ({ page, browserNam
     });
     if (login.status !== 'Passed') { run.abort('Sign-in failed'); return; }
 
+    // ================= FDI-05e / 05f (automated 2 Dec 2026) =================
+    // Only a question set created by earlier automation runs is changed ("FDI Question Set N <yyyymmdd>", "Set PMR2-…"):
+    // its categories are run categories, so no real inspection form gets the temporary question. The question is
+    // deleted at the end of 05f (also when 05e fails).
+    const AUTO_SET = /^(FDI Question Set \d+ \d{8}|Set PMR2-\d+|SET PMR2-\d+)/;
+    // User 2 Dec 2026: more than one question per run (two Text questions).
+    const QS = [`FDI Q1 ${RUN}`, `FDI Q2 ${RUN}`];
+    const Q = QS.join('" and "');
+    const qs = { questions: QS };
+    const dlg = () => page.locator('div.fixed.inset-0').filter({ visible: true }).last();
+    const setTab = name => main.getByRole('button', { name: new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`) }).first();
+    const qTable = () => main.locator('table').filter({ has: page.getByText('Added On') }).first();
+    const deleteQuestion = async () => {
+      await openConfig(); await setTab(qs.set).click(); await k.settle(2000);
+      let found = 0;
+      for (const text of QS) {
+        const row = qTable().locator('tbody tr').filter({ hasText: text }).first();
+        if (!(await row.isVisible().catch(() => false))) continue;
+        found += 1;
+        const accept = d => d.accept().catch(() => null); page.on('dialog', accept);
+        try {
+          await row.getByRole('button', { name: 'Delete', exact: true }).click(); await page.waitForTimeout(800);
+          const yes = dlg().getByRole('button', { name: /^(Delete|Yes|Confirm|OK|Remove)$/i }).first();
+          if (await yes.isVisible().catch(() => false)) await yes.click();
+          await k.settle(2000);
+        } finally { page.off('dialog', accept); }
+        await expect(qTable().locator('tbody tr').filter({ hasText: text })).toHaveCount(0, { timeout: 15000 });
+      }
+      if (!found) return false;
+      qs.deleted = true;
+      return true;
+    };
     try {
       await run.scenario(meta('PM-REG-FDI-05a', '"Need Overall Notes" shows / hides the notes field'), async s => {
         await s.step(`FDI Settings: ${NOTES} Yes, Save → a new inspection form has an Overall Notes / Observation-Notes field`, async () => {
@@ -298,7 +336,304 @@ test('FDI settings – effect on the inspection form', async ({ page, browserNam
           expect(await notesField(), 'new form follows the new setting').toBe(false);
         });
       });
+      // Candidate: an inspection in a category whose question set was created by automation. A form keeps the questions it
+      // had when it was first opened (seen 2 Dec 2026: an added question is not on an already-opened form, and "Unassign
+      // Self" does not reset it), so 05e needs an inspection nobody has opened yet ("Self Assign"); 05f works with either.
+      const findCandidate = async () => {
+        await openList();
+        const sets = {};
+        for (const cells of await main.locator('table').first().locator('tbody tr').evaluateAll(rs => rs.map(r => [...r.cells].map(c => c.innerText.trim())))) {
+          const category = (cells[0] || '').split('\n')[0].trim(); const set = ((cells[1] || '').split(' · ')[0] || '').trim();
+          if (category && AUTO_SET.test(set)) sets[category] = set;
+        }
+        qs.sets = sets;
+        const rows = fdiRows();
+        for (const preferred of ['Self Assign', 'Fill Inspection Report']) {
+          for (let i = 0, n = await rows.count(); i < n && !qs.material; i++) {
+            const row = rows.nth(i);
+            const cells = (await row.getByRole('cell').allInnerTexts()).map(t => t.trim());
+            const category = (cells[2] || '').split('\n')[0].trim();
+            if (!sets[category] || !(await row.getByRole('button', { name: preferred, exact: true }).isVisible().catch(() => false))) continue;
+            Object.assign(qs, { material: cells[1].split('\n')[0].replace(/⚠/g, '').trim(), category, set: sets[category], submittal: cells[4], action: preferred });
+          }
+        }
+        return qs;
+      };
+      const addRunQuestion = async s => {
+        await openConfig(); await setTab(qs.set).click(); await k.settle(2000);
+        for (const text of QS) {
+          await main.getByRole('button', { name: 'Add Question', exact: true }).first().click();
+          await expect(dlg()).toContainText(`Adding to Question Set: ${qs.set}`);
+          await dlg().locator('label', { hasText: 'Question Text' }).locator('xpath=following::input[1]').fill(text);
+          await dlg().getByRole('button', { name: 'Choose Answer Type' }).click();
+          await page.getByRole('listbox').last().getByRole('option', { name: /^text$/i }).first().click();
+          await dlg().getByRole('button', { name: 'Add', exact: true }).click(); await k.settle(2000);
+          qs.added = true;
+          const row = qTable().locator('tbody tr').filter({ hasText: text }).first();
+          await expect(row, `"${text}" listed`).toBeVisible({ timeout: 15000 });
+          await expect(row).toContainText('Enabled');
+          s.observe((await row.innerText()).replace(/\s+/g, ' '));
+        }
+      };
+      await findCandidate().catch(error => { qs.findError = String(error.message || error).split('\n')[0]; });
+      const where = () => `${qs.material} · category ${qs.category} · set "${qs.set}" · submittal ${qs.submittal}`;
+      // User 2 Dec 2026: 05e builds its own fresh inspection, the same way as 05m: a run submittal with a new material in a
+      // category whose question set was created by automation → delivery → GRN → a new, never-opened inspection.
+      const buildInspection = async (s, { number, description, material, category, skipSpec = false }) => {
+        const day = d => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate() + d); };
+        await page.goto('/procurement-log', { waitUntil: 'domcontentloaded' }); await expect.poll(k.count, { timeout: 30000 }).toBeGreaterThan(0);
+        await k.keepSite().catch(() => null);
+        await main.getByRole('button', { name: 'Add Submittal', exact: true }).click();
+        const m = page.getByRole('heading', { name: 'Add Submittal' }).locator('xpath=../..');
+        const field = label => m.getByText(label, { exact: false }).first().locator('xpath=following::input[1]');
+        if (skipSpec) await m.getByRole('button', { name: 'Skip for Now' }).first().click();
+        else await field('Spec selection no.').fill(`${number}-SPEC`);
+        await field('Spec description').fill(description); await field('Schedule Id').fill(RUN.replace(/\D/g, '').slice(0, 12)); await field('Submittal no.').fill(number);
+        await k.pick('Choose Suppliers', SUPPLIER, m);
+        await m.getByRole('button', { name: 'Choose Materials' }).click();
+        await page.getByRole('listbox').last().getByRole('option', { name: MATERIAL, exact: true }).click();
+        await page.getByRole('heading', { name: 'Add Submittal' }).click();
+        await m.getByRole('button', { name: 'Add', exact: true }).click(); await k.settle(2500);
+        await expect(page.getByRole('heading', { name: 'Add Submittal' }), 'Add Submittal closes').toBeHidden({ timeout: 20000 });
+        await k.search(number); await expect(k.rows().filter({ hasText: number }).first()).toBeVisible({ timeout: 30000 });
+        await k.openSubmittal(description);
+        await page.getByRole('button', { name: 'New material' }).last().click();
+        const nf = page.getByText('Lead Time (Weeks)').locator('xpath=ancestor::div[.//button[normalize-space()="Add"]][1]');
+        await nf.getByRole('button', { name: 'Choose Category' }).click();
+        const opts = page.getByRole('listbox').last();
+        if (category) await opts.getByRole('option', { name: category, exact: true }).first().click(); else await opts.getByRole('option').first().click();
+        await nf.locator('input[type=text]').first().fill(material);
+        await nf.getByRole('button', { name: 'Choose Unit' }).click(); await page.getByRole('listbox').last().getByRole('option', { name: 'Pieces', exact: true }).click();
+        await nf.locator('input[name="lead_time_in_weeks"]').fill('1');
+        await nf.getByRole('button', { name: 'Add', exact: true }).click();
+        await k.toast('Material added to submittal.');
+        await k.addComponent({ material, rojDate: day(28), qty: 5, value: 500, po: `${number}-PO`, poDate: day(0) });
+        await k.deliverToGrn({ material, qty: 5, tag: RUN });
+        s.observe(`${number} · material ${material} · category ${category || '(first)'} · delivered to GRN`);
+      };
+      // Seen 2 Dec 2026: an inspection takes its questions when it is CREATED (at the GRN), not when its form is first
+      // opened – so the questions are added to the set first, and only then is the fresh inspection built.
+      await run.scenario(meta('PM-REG-FDI-05e', 'New question appears on the form'), async s => {
+        await s.step(`A category with an automation-created question set › FDI Config › that set › "Add Question": "${Q}" (Text) → listed as Enabled`, async () => {
+          const category = Object.keys(qs.sets || {}).find(c => /^(Material|FDI) Category \d+ \d{8}$/.test(c)) || Object.keys(qs.sets || {})[0];
+          expect(category, 'a category with an automation-created question set').toBeTruthy();
+          Object.assign(qs, { category, set: qs.sets[category] });
+          s.observe(`category ${category} · set "${qs.set}"`);
+          await addRunQuestion(s);
+        }, { critical: true });
+        await s.step('Build a fresh inspection: run submittal + new material in that category → delivery → GRN (the inspection is created now, with the new questions)', async () => {
+          const fresh = { number: `${RUN}-QSET`, description: `${RUN} question set`, material: `Fdi Qset ${RUN.slice(3)}`, category: qs.category };
+          await buildInspection(s, fresh);
+          Object.assign(qs, { material: fresh.material, submittal: fresh.number, action: 'Self Assign', built: true });
+        }, { critical: true, attempts: 1 }); // a retry would hit the duplicate submittal number
+        await s.step('First Delivery Inspections → the new inspection › "Self Assign"', async () => {
+          s.observe(where());
+          await openList();
+          const row = fdiRows().filter({ hasText: qs.material }).filter({ has: page.getByRole('button', { name: 'Self Assign' }) }).first();
+          await expect(row, `unassigned inspection for ${qs.material}`).toBeVisible({ timeout: 60000 });
+          await row.getByRole('button', { name: 'Self Assign' }).click();
+          await k.toast('You have been assigned as the auditor for this inspection');
+          state.used.push(qs.material);
+        }, { critical: true });
+        await s.step(`Open the inspection form → "${Q}" are shown with a text answer field`, async () => {
+          await openForm(qs.material);
+          for (const text of QS) await expect(page.locator('main').getByText(text, { exact: false }).first(), `"${text}" on the form`).toBeVisible({ timeout: 20000 });
+          s.observe((await formText()).slice(0, 400));
+        });
+      });
+      await run.scenario(meta('PM-REG-FDI-05f', 'Deleted / other-category question not shown'), async s => {
+        if (!qs.added) await s.step(`FDI Config › question set of the inspection (${'from the FDI list'}) › "Add Question" "${Q}" (Text) → listed as Enabled`, async () => {
+          expect(qs.set, 'a category with an automation-created question set').toBeTruthy();
+          s.observe(where());
+          await addRunQuestion(s);
+        }, { critical: true });
+        await s.step(`FDI Config › the same set › Delete "${Q}", confirm → removed from the Questions list`, async () => {
+          expect(await deleteQuestion(), 'question row found and deleted').toBe(true);
+        }, { critical: true });
+        await s.step('Another automation set\'s question (a different category) is not on this inspection form', async () => {
+          await openConfig();
+          const other = main.getByRole('button', { name: AUTO_SET }).filter({ hasNotText: qs.set });
+          await setTab(qs.set).click(); await k.settle(1500);
+          const own = (await qTable().locator('tbody tr td:nth-child(2)').allInnerTexts().catch(() => [])).map(t => t.replace(/[▲▼]/g, '').trim());
+          let foreign = null;
+          for (let i = 0, n = Math.min(await other.count(), 8); i < n && !foreign; i++) {
+            await other.nth(i).click(); await k.settle(1500);
+            const texts = (await qTable().locator('tbody tr td:nth-child(2)').allInnerTexts().catch(() => [])).map(t => t.replace(/[▲▼]/g, '').trim());
+            foreign = texts.find(t => t && !QS.includes(t) && !own.includes(t)) || null;
+          }
+          s.observe(`question of another set: ${foreign || '(none found)'}`);
+          await openForm(qs.material);
+          const text = await formText();
+          if (foreign) expect(text, 'question of another category\'s set').not.toContain(foreign);
+          s.observe(`form (reopened draft – questions are kept from when it was opened): ${QS.map(q => `${q}: ${text.includes(q) ? 'still listed' : 'not listed'}`).join(', ')}`);
+        });
+        await s.step(`A new inspection form of the same category (if another one is open) → no "${Q}"`, async () => {
+          await openList();
+          const next = fdiRows().filter({ hasText: qs.category })
+            .filter({ has: page.getByRole('button', { name: 'Self Assign' }) }).first();
+          if (!(await next.isVisible().catch(() => false))) { s.observe(`no other open inspection in "${qs.category}" – only the other-category check applies`); return; }
+          const material = (await next.getByRole('cell').nth(1).innerText()).split('\n')[0].replace(/⚠/g, '').trim();
+          await next.getByRole('button', { name: 'Self Assign' }).click(); await k.toast('You have been assigned as the auditor for this inspection');
+          await openForm(material);
+          const newText = await formText();
+          for (const q of QS) expect(newText, `deleted question "${q}" not on a new form`).not.toContain(q);
+        });
+      });
+
+      // ================= FDI-05d / 05k (automated 2 Dec 2026, user: yes) =================
+      // Document Management › Spec Documents: upload a small PDF, link it to the Spec Section No of the 05e inspection's
+      // submittal ("Add" in the Spec Section No column), then the inspection form shows it (05d) and opens it (05k).
+      // The uploaded document is deleted at the end.
+      const doc = { name: `${RUN}-spec.pdf` };
+      const docRow = () => main.locator('tbody tr').filter({ hasText: doc.name }).first();
+      const specOf = async number => {
+        await page.goto('/procurement-log', { waitUntil: 'domcontentloaded' }); await expect.poll(k.count, { timeout: 30000 }).toBeGreaterThan(0);
+        await k.search(number);
+        const row = k.rows().filter({ hasText: number }).first(); await row.waitFor({ timeout: 30000 });
+        const heads = (await main.getByRole('columnheader').allInnerTexts()).map(t => t.trim());
+        return (await row.getByRole('cell').allInnerTexts())[heads.indexOf('Spec Section No')]?.trim();
+      };
+      const d05 = await run.scenario(meta('PM-REG-FDI-05d', 'Spec documents shown as thumbnails'), async s => {
+        await s.step('Spec Section No of the 05e inspection\'s submittal (Procurement Log) is known', async () => {
+          expect(qs.submittal, 'the 05e inspection').toBeTruthy();
+          doc.spec = await specOf(qs.submittal);
+          s.observe(`${qs.submittal}: Spec Section No "${doc.spec}" · inspection ${qs.material}`);
+          expect(doc.spec || '', 'a Spec Section No').not.toMatch(/^(-|—|Pending)?$/i);
+        }, { critical: true });
+        await s.step(`Document Management › Spec Documents: upload "${doc.name}" → listed as uploaded`, async () => {
+          await page.goto('/spec-documents', { waitUntil: 'domcontentloaded' }); await k.settle(3000);
+          const pdf = file(doc.name, `%PDF-1.4\n1 0 obj<</Type/Catalog/Pages 2 0 R>>endobj 2 0 obj<</Type/Pages/Kids[3 0 R]/Count 1>>endobj 3 0 obj<</Type/Page/Parent 2 0 R/MediaBox[0 0 200 200]>>endobj\ntrailer<</Root 1 0 R>>\n%%EOF\n`);
+          await main.locator('input[type=file]').first().setInputFiles(pdf); await k.settle(4000);
+          await expect(docRow(), `${doc.name} listed`).toBeVisible({ timeout: 60000 });
+          doc.uploaded = true;
+        }, { critical: true });
+        await s.step('Its "Spec Section No" › "Add" → "Spec Section No" dialog: choose the Spec Section No (list pulled from the project\'s submittals), "Save" → the row shows it', async () => {
+          await docRow().getByRole('button', { name: 'Add', exact: true }).click(); await k.settle(1000);
+          const dialog = page.locator('div.fixed.inset-0, [role=dialog]').filter({ visible: true }).filter({ hasText: 'Spec Section No' }).last();
+          await expect(dialog, '"Spec Section No" dialog').toBeVisible({ timeout: 10000 });
+          await dialog.getByRole('button', { name: /None|Choose|Select/ }).first().click(); await k.settle(800);
+          const list = page.getByRole('listbox').last();
+          const search = list.locator('input').first();
+          if (await search.isVisible().catch(() => false)) { await search.fill(doc.spec); await k.settle(800); }
+          await list.getByRole('option', { name: doc.spec, exact: true }).first().click();
+          await dialog.getByRole('button', { name: 'Save', exact: true }).click(); await k.settle(2000);
+          await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(3000);
+          await expect(docRow()).toContainText(doc.spec, { timeout: 20000 });
+        }, { critical: true });
+        await s.step(`FDI Settings "${SPEC}" Yes → inspection form of ${'the 05e material'} › "Submittal Spec Documents" shows "${doc.name}" (thumbnail) – no "No documents linked"`, async () => {
+          await applySettings({ [SPEC]: true });
+          await openForm(qs.material);
+          const text = await formText(); s.observe(text.slice(text.indexOf('Submittal Spec Documents'), text.indexOf('Submittal Spec Documents') + 250));
+          expect(text).toContain('Submittal Spec Documents');
+          expect(text, 'linked document listed').not.toContain('No documents linked for this Spec Section No.');
+          await expect(page.locator('main').getByText(doc.name.replace(/\.pdf$/, ''), { exact: false }).first().or(page.locator('main img[alt*="spec" i], main [title*="spec" i]').first())).toBeVisible({ timeout: 20000 });
+        });
+      });
+      if (d05.status !== 'Passed') run.skip(meta('PM-REG-FDI-05k', 'Spec document opens in a viewer'), 'PM-REG-FDI-05d did not pass');
+      else await run.scenario(meta('PM-REG-FDI-05k', 'Spec document opens in a viewer'), async s => {
+        await s.step(`Inspection form › click "${doc.name}" → it opens in a viewer (popup layer or new tab)`, async () => {
+          const thumb = page.locator('main').getByText(doc.name.replace(/\.pdf$/, ''), { exact: false }).first();
+          const tab = page.context().waitForEvent('page', { timeout: 8000 }).catch(() => null);
+          await thumb.click();
+          const opened = await tab;
+          const layer = page.locator('div.fixed.inset-0, [role=dialog]').filter({ visible: true }).last();
+          const inLayer = await layer.isVisible({ timeout: 5000 }).catch(() => false);
+          s.observe(opened ? `new tab: ${new URL(opened.url()).pathname}` : inLayer ? `viewer layer: ${(await layer.innerText().catch(() => '')).replace(/\s+/g, ' ').slice(0, 120)}` : 'nothing opened');
+          expect(Boolean(opened) || inLayer, 'document viewer opened').toBe(true);
+          if (opened) await opened.close().catch(() => null); else await page.keyboard.press('Escape').catch(() => null);
+        });
+      });
+      // Clean-up: delete the uploaded spec document (Spec Documents › row "Delete", confirm).
+      // Every spec PDF uploaded by this suite ("FDS<stamp>-spec.pdf", also ones left by an earlier run) is removed.
+      {
+        await page.goto('/spec-documents', { waitUntil: 'domcontentloaded' }).catch(() => null); await k.settle(3000);
+        const runDocs = () => main.locator('tbody tr').filter({ hasText: /FDS\d{10}-spec\.pdf/ });
+        const accept = d => d.accept().catch(() => null); page.on('dialog', accept);
+        try {
+          for (let i = 0; i < 10 && await runDocs().count().catch(() => 0); i++) {
+            await runDocs().first().getByRole('button', { name: 'Delete', exact: true }).click({ timeout: 15000 }).catch(() => null); await k.settle(1000);
+            const yes = page.locator('div.fixed.inset-0, [role=dialog]').filter({ visible: true }).last().getByRole('button', { name: /^(Delete|Yes|Confirm|OK)$/i }).first();
+            if (await yes.isVisible().catch(() => false)) await yes.click();
+            await k.settle(2000);
+          }
+        } finally { page.off('dialog', accept); }
+      }
+
+      // ================= FDI-05m (automated 2 Dec 2026) =================
+      // User 2 Dec 2026: the app allows a submittal without a Spec Section No unless the field is mandatory. Add Submittal
+      // offers "Skip for Now" beside "Spec selection no.*" (Edit Submittal does not). One run submittal, one new material
+      // (a first delivery of a new material creates the inspection), delivery to GRN, then the inspection form.
+      const ns = { description: `${RUN} no spec`, number: `${RUN}-NOSPEC`, material: `Fdi Nospec ${RUN.slice(3)}` };
+      await run.scenario(meta('PM-REG-FDI-05m', 'Empty Spec Section No → exact message'), async s => {
+        const day = d => { const t = new Date(); return new Date(t.getFullYear(), t.getMonth(), t.getDate() + d); };
+        await s.step(`Procurement Log › "Add Submittal": "Skip for Now" on "Spec selection no.", description "${ns.description}", schedule id, submittal no. ${ns.number}, supplier ${SUPPLIER}, material ${MATERIAL}, "Add" → listed with no Spec Section No`, async () => {
+          await page.goto('/procurement-log', { waitUntil: 'domcontentloaded' }); await expect.poll(k.count, { timeout: 30000 }).toBeGreaterThan(0);
+          await k.keepSite().catch(() => null);
+          await main.getByRole('button', { name: 'Add Submittal', exact: true }).click();
+          const m = page.getByRole('heading', { name: 'Add Submittal' }).locator('xpath=../..');
+          const spec = m.getByText('Spec selection no.', { exact: false }).first().locator('xpath=ancestor::div[.//button[normalize-space()="Skip for Now"]][1]');
+          await spec.getByRole('button', { name: 'Skip for Now' }).first().click().catch(() => null);
+          const tb = m.getByRole('textbox');
+          const field = label => m.getByText(label, { exact: false }).first().locator('xpath=following::input[1]');
+          await field('Spec description').fill(ns.description); await field('Schedule Id').fill(RUN.replace(/\D/g, '').slice(0, 12)); await field('Submittal no.').fill(ns.number);
+          s.observe(`Spec selection no. value: "${await tb.nth(0).inputValue().catch(() => '?')}"`);
+          await k.pick('Choose Suppliers', SUPPLIER, m);
+          await m.getByRole('button', { name: 'Choose Materials' }).click();
+          await page.getByRole('listbox').last().getByRole('option', { name: MATERIAL, exact: true }).click();
+          await page.getByRole('heading', { name: 'Add Submittal' }).click();
+          await m.getByRole('button', { name: 'Add', exact: true }).click(); await k.settle(2500);
+          await expect(page.getByRole('heading', { name: 'Add Submittal' }), 'Add Submittal closes (saved without a Spec Section No)').toBeHidden({ timeout: 20000 });
+          await k.search(ns.number);
+          const row = k.rows().filter({ has: page.getByRole('cell', { name: ns.number, exact: true }) }).first();
+          await expect(row, `${ns.number} listed`).toBeVisible({ timeout: 30000 });
+          const heads = (await main.getByRole('columnheader').allInnerTexts()).map(t => t.trim());
+          const cells = (await row.getByRole('cell').allInnerTexts()).map(t => t.trim());
+          const specs = heads.map((h, i) => h === 'Spec Section No' ? cells[i] : null).filter(v => v !== null);
+          s.observe(`${ns.number}: Spec Section No ${JSON.stringify(specs)}`);
+          // Seen 2 Dec 2026: "Skip for Now" saves the placeholder "Pending" (the app never stores an empty Spec Section No).
+          for (const v of specs) expect(v, 'Spec Section No empty or the Skip-for-Now placeholder').toMatch(/^(-|—|Pending)?$/i);
+          ns.spec = specs[0] || '';
+          ns.created = true;
+        }, { critical: true, attempts: 1 }); // a retry would hit the duplicate submittal number
+        await s.step(`Open the submittal › "New material" "${ns.material}" (first category, Pieces, 1 week) › "Add component" for it (ROJ +28 days, QTY 5, value 500, PO) → component listed`, async () => {
+          await k.openSubmittal(ns.description);
+          await page.getByRole('button', { name: 'New material' }).last().click();
+          const f = page.getByText('Lead Time (Weeks)').locator('xpath=ancestor::div[.//button[normalize-space()="Add"]][1]');
+          await f.getByRole('button', { name: 'Choose Category' }).click(); await page.getByRole('listbox').last().getByRole('option').first().click();
+          await f.locator('input[type=text]').first().fill(ns.material);
+          await f.getByRole('button', { name: 'Choose Unit' }).click(); await page.getByRole('listbox').last().getByRole('option', { name: 'Pieces', exact: true }).click();
+          await f.locator('input[name="lead_time_in_weeks"]').fill('1');
+          await f.getByRole('button', { name: 'Add', exact: true }).click();
+          await k.toast('Material added to submittal.');
+          await k.addComponent({ material: ns.material, rojDate: day(28), qty: 5, value: 500, po: `${RUN}-PO`, poDate: day(0) });
+          await expect(k.componentRow(ns.material)).toBeVisible({ timeout: 30000 });
+        }, { critical: true });
+        await s.step(`Component ${ns.material}: log a delivery of 5, pre-shipping checklist, approve, receive, shipping info, conditions, Generate GRN`, async () => {
+          await k.deliverToGrn({ material: ns.material, qty: 5, tag: RUN });
+        }, { critical: true });
+        await s.step(`FDI Settings: "${SPEC}" Yes, Save → First Delivery Inspections › ${ns.material} › "Self Assign" › "Fill Inspection Report" → exactly "No Spec Section No provided in submittal." and no error`, async () => {
+          await applySettings({ [SPEC]: true });
+          await openList();
+          const row = fdiRows().filter({ hasText: ns.material }).first();
+          await expect(row, `inspection for ${ns.material}`).toBeVisible({ timeout: 60000 });
+          if (await row.getByRole('button', { name: 'Self Assign' }).isVisible().catch(() => false)) {
+            await row.getByRole('button', { name: 'Self Assign' }).click(); await k.toast('You have been assigned as the auditor for this inspection');
+          }
+          state.used.push(ns.material);
+          await openForm(ns.material);
+          const text = await formText(); s.observe(text.slice(-400));
+          // 2 Dec 2026: with "Pending" (the Skip-for-Now placeholder) the form shows "No documents linked for this Spec Section
+          // No." – the app treats "Pending" as a real Spec Section No, so an empty one cannot be produced through the app.
+          if (!text.includes('No Spec Section No provided in submittal.') && /No documents linked for this Spec Section No/.test(text) && /^pending$/i.test(ns.spec)) {
+            // User 2 Dec 2026: a submittal created with "Skip For Now" has no Spec Section No – so this is an app defect.
+            throw new Error('Submittal created with "Skip For Now" (no Spec Section No) is treated as having one: the inspection form shows "No documents linked for this Spec Section No." instead of "No Spec Section No provided in submittal." (the field is saved as "Pending")');
+          }
+          expect(text).toContain('No Spec Section No provided in submittal.');
+          expect(text).not.toMatch(/something went wrong|error occurred/i);
+        });
+      });
     } finally {
+      if (qs && qs.added && !qs.deleted) await deleteQuestion().catch(() => null);
       await run.scenario({ ...meta('FDS-RESTORE', 'Restore the four FDI Settings', 'Setup'), always: true }, async s => {
         await s.step('FDI Settings back to the values recorded at the start, Save, reload → equal', async () => {
           if (!state.initial) return;
@@ -307,12 +642,5 @@ test('FDI settings – effect on the inspection form', async ({ page, browserNam
         });
       });
     }
-    for (const [id, title, reason] of [
-      ['PM-REG-FDI-05d', 'Spec documents shown as thumbnails', 'Needs a run delivery whose submittal has a Spec Section No with linked documents (test data to prepare in Document Management)'],
-      ['PM-REG-FDI-05k', 'Spec document opens in a viewer', 'Same data need as PM-REG-FDI-05d'],
-      ['PM-REG-FDI-05m', 'Empty Spec Section No → exact message', 'Needs a delivery whose submittal has an EMPTY Spec Section No (run submittals have one)'],
-      ['PM-REG-FDI-05e', 'New question appears on the form', 'Needs the question set that covers the run material to be identified and a question added to it (shared FDI question sets) – next step'],
-      ['PM-REG-FDI-05f', 'Deleted / other-category question not shown', 'Depends on PM-REG-FDI-05e']
-    ]) run.skip(meta(id, title), reason);
   } });
 });

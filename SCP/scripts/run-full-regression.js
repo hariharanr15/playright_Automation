@@ -31,15 +31,21 @@ const SUITES = [
     only: 'FDI-REG-06,FDI-REG-07,FDI-REG-08,FDI-REG-09,FDI-REG-10' },
   // Added 22 Nov 2026. FDI settings needs the free run inspections that Procurement Log part 3 creates; the Configuration
   // Options suite switches Pre-Shipping / GRN (restored) and seeds the next alert batch; the role suite only reads.
-  // Not part of the regular run (they create a project/user or delete run data each time): roles-write, fresh-project,
-  // pm-decisions – run them on their own when needed.
+  // Not part of the regular run (they create a user or delete run data each time):
+  // fresh-project, pm-decisions SITE-07 – run them on their own when needed.
   { suite: 'fdi-settings', npm: 'fdi-settings', title: 'FDI settings → inspection form' },
   { suite: 'cfg-live', npm: 'cfg-live', title: 'Configuration Options live effects (Pre-Shipping, GRN, alert batch)' },
   { suite: 'roles', npm: 'roles', title: 'Role-based access (read-only)' },
-  // Added 2 Dec 2026: only the column-order case of pm-decisions (approved 22 Nov 2026; the original order is restored at
-  // the end). Its delete cases (MM-11, SITE-07) stay out of the regular run.
-  { suite: 'pm-decisions', key: 'plc-order', npm: 'pm-decisions', title: 'Procurement Log Configuration column order (PM-REG-PLC-06)',
-    only: 'PMD-SETUP,PM-REG-PLC-06' },
+  // Added 2 Dec 2026 (user decisions): the column-order case of pm-decisions (order restored at the end) and MM-11 – does
+  // the app wrongly allow deleting a material that is in use (run-owned material only). SITE-07 stays out.
+  { suite: 'pm-decisions', key: 'plc-order', npm: 'pm-decisions', title: 'PM decision cases (PM-REG-PLC-06 column order, PM-REG-MM-11 in-use material delete)',
+    only: 'PMD-SETUP,PM-REG-PLC-06,PM-REG-MM-11' },
+  // User 2 Dec 2026: PM-REG-ROLE-02 / ROLE-06 join the regular run (test role only; the Supplier account is always put back).
+  // ROLE-22 reuses one "SCP Auto Test …" project (user, 2 Dec 2026) and creates nothing once it exists.
+  // ROLE-13 reuses ONE test user (pm.role13@yopmail.com, invited once on 2 Dec 2026 – listed as INVITED on a later page
+  // of the project users) and only checks it; it invites again only if the user is gone.
+  { suite: 'roles-write', key: 'roles-write', npm: 'roles-write', title: 'Role access – admin changes (PM-REG-ROLE-02, ROLE-06, ROLE-13, ROLE-22)',
+    only: 'ROLEW-SETUP,PM-REG-ROLE-02,PM-REG-ROLE-06,PM-REG-ROLE-13,PM-REG-ROLE-22,ROLEW-RESTORE' },
   { suite: 'ana-ent', npm: 'ana-ent', title: 'Analytics and Enterprise validation' },
   { suite: 'p1', npm: 'p1', title: 'P1 redesign regression (Dashboard urgent issues, PL views, User Management, Supplier List)' },
   { suite: 'p2', npm: 'p2', title: 'P2 modules regression (Documents, EPD Tracker, Shipments, Aggregate Stats)' },
@@ -75,10 +81,24 @@ for (const s of chosen) {
   if (!entry.reportDir) entry.note = 'no report folder was created';
   save();
 }
+// ENT-REG-01 (2 Dec 2026): the Enterprise suite's open-submittal reconciliation (BUGS-325 oracle) runs as evidence and is
+// passed to the report (config/scp-covered-by.js maps it to ENT-REG-01). Select alone with --only=enterprise-evidence.
+const evidence = [];
+if (!only.length || only.includes('enterprise-evidence')) {
+  console.log(`\n==================== Enterprise evidence (ENT-REG-01) – ${new Date().toLocaleTimeString('en-GB')} ====================`);
+  const json = path.join(out, 'enterprise-playwright.json');
+  spawnSync('npx', ['playwright', 'test', 'tests/regression/enterprise/scp-enterprise-view.spec.js', '-g', '"independent Procurement open-submittal reconciliation"', '--reporter=json'],
+    { cwd: root, shell: true, stdio: ['ignore', 'ignore', 'inherit'], env: { ...process.env, PLAYWRIGHT_JSON_OUTPUT_NAME: json } });
+  if (fs.existsSync(json)) {
+    const dir = path.join(out, 'evidence', 'enterprise');
+    spawnSync('node', [path.join('scripts', 'playwright-evidence.js'), json, dir, '--map=open-submittal reconciliation=ENT-ORACLE-RECON'], { cwd: root, stdio: 'inherit' });
+    evidence.push(`--evidence=${dir}`);
+  }
+}
 plan.finishedAt = new Date().toISOString(); save();
 const pdf = spawnSync('node', [path.join('scripts', 'full-regression-pdf.js'), out], { cwd: root, stdio: 'inherit' });
 // Human-readable list of every Failed, Blocked and Skipped test case, module by module (NON_PASSED_TEST_CASES.md).
-spawnSync('node', [path.join('scripts', 'non-pass-report.js'), out], { cwd: root, stdio: 'inherit' });
+spawnSync('node', [path.join('scripts', 'non-pass-report.js'), out, ...evidence], { cwd: root, stdio: 'inherit' });
 // Both readable lists as A4 PDFs as well (Failed/Blocked/Skipped, and Known Defect cases with their flows).
 for (const [file, title] of [['NON_PASSED_TEST_CASES', 'SCP Failed / Blocked / Skipped test cases'], ['KNOWN_DEFECT_TEST_CASES', 'SCP Known Defect test cases']]) {
   const md = path.join(out, `${file}.md`);

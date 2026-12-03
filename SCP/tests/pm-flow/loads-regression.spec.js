@@ -161,6 +161,8 @@ test('Loads – regression', async ({ page, browserName }) => {
     });
 
     // ------------------------------------------- Unallocated Deliveries -------------------------------------------
+    // 2 Dec 2026 release: each unallocated delivery is a card whose first line ends "<dd Mon HH:MM> · <age>".
+    const unallocCount = () => main.evaluate(m => { const re = /\b\d{1,2} [A-Z][a-z]{2} \d{2}:\d{2}\s*·\s*\d+\s*[a-z]+\b/; return [...m.querySelectorAll('*')].filter(e => re.test(e.innerText || '') && ![...e.children].some(c => re.test(c.innerText || ''))).length; });
     await run.scenario(meta('LD-REG-08', 'Unallocated Deliveries', 'Each filter shows rows or "Nothing here."; All covers the other two'), async s => {
       await s.step('Filter "Waiting to be allocated", "Allocated", "All" → rows or "Nothing here."; rows(All) = rows(Waiting) + rows(Allocated)', async () => {
         await open('/unallocated-deliveries');
@@ -169,7 +171,7 @@ test('Loads – regression', async ({ page, browserName }) => {
         for (const f of ['Waiting to be allocated', 'Allocated', 'All']) {
           await choose(f);
           const nothing = await main.getByText('Nothing here.', { exact: true }).first().isVisible().catch(() => false);
-          rows[f] = nothing ? 0 : await main.locator('tbody tr, ul > li').count();
+          rows[f] = nothing ? 0 : await unallocCount();
           expect(nothing || rows[f] > 0, `${f}: rows or "Nothing here."`).toBe(true);
         }
         s.observe(JSON.stringify(rows));
@@ -182,7 +184,7 @@ test('Loads – regression', async ({ page, browserName }) => {
         if (!Number.isFinite(tiles['Unplanned arrivals (30 days)'])) await readTiles();
         await open('/unallocated-deliveries'); await choose('All');
         const nothing = await main.getByText('Nothing here.', { exact: true }).first().isVisible().catch(() => false);
-        const all = nothing ? 0 : await main.locator('tbody tr, ul > li').count();
+        const all = nothing ? 0 : await unallocCount();
         s.observe(`tile ${tiles['Unplanned arrivals (30 days)']} · unallocated (All) ${all}`);
         expect(tiles['Unplanned arrivals (30 days)']).toBeLessThanOrEqual(all);
       });

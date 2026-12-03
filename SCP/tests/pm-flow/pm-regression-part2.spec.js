@@ -51,9 +51,6 @@ const DEFERRED = [
   ['PM-REG-FDI-26a', 'First Delivery Inspection Config', 'Invite from User Management is unaffected', 'Cross-module (User Management invite) – Regression part 3'],
   ['PM-REG-FDI-28', 'First Delivery Inspection Config', 'Disabled and pending inspectors cannot self-assign', 'Needs the inspector login and an FDI record – Regression part 3'],
   ['PM-REG-FDI-28a', 'First Delivery Inspection Config', 'Already-assigned records keep a since-disabled inspector', 'Needs an assigned FDI record – Regression part 3'],
-  ['PM-REG-FDI-46', 'First Delivery Inspection Config', 'New question offered to the organization\'s other projects', 'Blocked: no second project in NRVC_Hall\'s organization yet (R62, Q-FDI-8)'],
-  ['PM-REG-FDI-48', 'First Delivery Inspection Config', 'Enable a shared question on another project', 'Blocked: no second project in NRVC_Hall\'s organization yet (R62, Q-FDI-8)'],
-  ['PM-REG-FDI-49', 'First Delivery Inspection Config', 'Enabling on one project doesn\'t spread', 'Blocked: no second project in NRVC_Hall\'s organization yet (R62, Q-FDI-8)'],
   ['PM-REG-INV-06', 'Inventory Control', 'Breach notification', 'Cross-module (stock change in Inventory Management) – Regression part 3'],
   ['PM-REG-MM-11', 'Material Master', 'Delete material in use', 'Not run: if the app allows it, a material used by submittals would be deleted (R14) – needs approval'],
   ['PM-REG-PSC-04', 'PreShipping Checklist', 'Disabled question hidden downstream', 'Cross-module (Procurement Log delivery checklist) – Regression part 3'],
@@ -315,9 +312,11 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
       await s.step(`"Add Common Util": name "${data.currName}", type "currency_type", click "Add" → form closes`, async () => {
         data.utilCount = await refCount('util');
         const outcome = await refAdd('util', data.currName, 'currency_type');
+        data.utilAdded = !!outcome.closed;
         expect(outcome.closed, `Form closes (${outcome.message || 'no message'})`).toBe(true);
       });
       await s.step(`Search "${data.currName}" → one row with type "currency_type" and the item count up by 1`, async () => {
+        if (!data.utilAdded) throw new Error('Not available: the run utility was not added (SCP-DEF-116: POST /api/utils/ refused with 405)');
         expect(await refMatches('util', data.currName)).toHaveLength(1);
         await expect(refRow(data.currName).locator('td').nth(1)).toHaveText('currency_type');
         expect(await refCount('util')).toBe(data.utilCount + 1);
@@ -326,10 +325,12 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
     await sc('PM-REG-REF-08', 'Reference Data › Common Utilities', 'Edit utility name', async s => {
       const edited = `Curr ${RUN} E`;
       await s.step(`Row actions › "Edit" on "${data.currName}": rename to "${edited}", click "Update" → edit form closes`, async () => {
+        if (!data.utilAdded) throw new Error('Not available: the run utility was not added (SCP-DEF-116: POST /api/utils/ refused with 405)');
         const outcome = await refEdit('util', data.currName, edited);
         expect(outcome.closed, `Edit form closes (${outcome.message || 'no message'})`).toBe(true);
       });
       await s.step(`Search the run token → "${edited}" listed once, old name "${data.currName}" no longer listed`, async () => {
+        if (!data.utilAdded) throw new Error('Not available: the run utility was not added (SCP-DEF-116: POST /api/utils/ refused with 405)');
         expect(await refMatches('util', edited)).toHaveLength(1);
         expect(await refMatches('util', data.currName)).toHaveLength(0);
         data.currName = edited;
@@ -472,7 +473,16 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
     // Configuration toggles are plain divs (track div.w-16.rounded-full with a knob span); grey track (bg-switchGray) = Off.
     const configToggle = label => main.locator('div.justify-between', { has: page.locator('p', { hasText: new RegExp(`^${esc(label)}`) }) }).last().locator('div.w-16.rounded-full').first();
     const toggleState = locator => locator.evaluate(node => (/bg-switchGray/.test(node.className) ? 'false' : 'true'));
-    const saveConfig = async () => { await click(button('Save'), 'Save'); await page.waitForTimeout(1200); const message = await feedback(); await navigator.ready(); return message; };
+    // 2 Dec 2026: the page has two "Save" buttons – the settings form's own submit button is the one that saves (PUT
+    // project_config). The week fields are required (user rule: always entered), so empty ones are filled with 1 first;
+    // without this the restore in FDI-06c and the PSC-05 toggles on SCP_Testing_Ram were never saved.
+    const saveConfig = async () => {
+      const weeks = await weekValues().catch(() => []);
+      if (weeks.length && weeks.some(v => !String(v).trim())) await setWeeks(weeks.map(v => (String(v).trim() ? v : '1')));
+      const submit = main.locator('button[type="submit"]').filter({ hasText: /^\s*Save\s*$/ }).first();
+      await click((await submit.isVisible().catch(() => false)) ? submit : button('Save'), 'Save');
+      await page.waitForTimeout(1200); const message = await feedback(); await navigator.ready(); return message;
+    };
     const setWeeks = async values => { for (let i = 0; i < values.length; i += 1) { await focus(weekInputs().nth(i)); await weekInputs().nth(i).fill(String(values[i])); } };
     const currencyButton = () => main.locator('div.justify-between', { has: page.locator('p', { hasText: /^Currency Type/ }) }).last().getByRole('button').first();
     await sc('PM-REG-REF-07', 'Configuration Options', 'New currency utility appears in Configuration Options', async s => {
@@ -542,7 +552,9 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
       }
     });
     await sc('PM-REG-CFG-05', 'Configuration Options', 'Save and persist currency', async s => {
-      const other = (data.currencyOptions || []).find(option => norm(option) !== norm(data.currencyOriginal) && !option.includes(RUN));
+      // Never switch to a test-created currency utility ("Curr PMR2-…", left by earlier runs): if a restore ever fails, the
+      // project would keep a currency without a symbol (3 Dec 2026: NRVC_Hall was found on "Curr PMR2-2611240033 E").
+      const other = (data.currencyOptions || []).find(option => norm(option) !== norm(data.currencyOriginal) && !option.includes(RUN) && !/PMR2-/i.test(option));
       try {
         await s.step(`"Currency Type" dropdown: choose "${other}", click "Save", reload → button shows "${other}"`, async () => {
           expect(other, 'Another currency exists').toBeTruthy();
@@ -1378,6 +1390,61 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
         expect(texts, 'Only one question with this text').toHaveLength(1);
       });
     });
+    // ================= FDI-46/48/49 on the organisation's second project (user, 2 Dec 2026: "Apple-India") =================
+    // Between FDI-39 (adds "FDI Q <RUN>" on NRVC_Hall) and FDI-42 (deletes it). Apple-India gets the question enabled in its
+    // "Unassigned questions" set (it has no inspections); FDI-42 later deletes the question from the bank.
+    const ORG_PROJECT_2 = process.env.SCP_SECOND_ORG_PROJECT || 'Apple-India';
+    const bankRows2 = () => modal().locator('div.p-2\\.5').filter({ has: page.locator('input[type="checkbox"]') });
+    const bankRowOf = text => bankRows2().filter({ has: page.locator('p', { hasText: exactI(text) }) }).first();
+    const openBank = async () => {
+      await navigator.open('First Delivery Inspection Config');
+      await openForm('Add Question', 'Add Question');
+      await click(modal().getByRole('button', { name: 'Add from Organization Bank', exact: true }), 'Add from Organization Bank');
+      await page.waitForTimeout(1500);
+      const box = modal().getByPlaceholder("Search the organization's questions…");
+      if (await box.isVisible().catch(() => false)) { await box.fill(data.question); await page.waitForTimeout(1500); }
+    };
+    const fdiOrgCase = data.question ? sc : (id, sub, title) => skip(id, sub, title, 'FDI-39 did not add the run question');
+    await fdiOrgCase('PM-REG-FDI-46', `Other project › ${ORG_PROJECT_2}`, "New question offered to the organization's other projects", async s => {
+      await s.step(`Project selector: switch to ${ORG_PROJECT_2} (same organisation) → project loads`, () => navigator.switchProject(ORG_PROJECT_2), { critical: true });
+      await s.step(`First Delivery Inspection Config › "Add Question" › "Add from Organization Bank" → "${data.question}" offered; not in the project's Questions list`, async () => {
+        await openBank();
+        await expect(bankRowOf(data.question), `"${data.question}" offered from the bank`).toBeVisible({ timeout: 15000 });
+        s.observe(clean(await bankRowOf(data.question).innerText()).slice(0, 160));
+        await closeForm();
+        await expect(questionTable().locator('tbody tr').filter({ hasText: data.question }), 'not enabled yet').toHaveCount(0);
+      }, { critical: true });
+    }, null);
+    await fdiOrgCase('PM-REG-FDI-48', `Other project › ${ORG_PROJECT_2}`, 'Enable a shared question on another project', async s => {
+      await s.step(`${ORG_PROJECT_2}: bank › tick "${data.question}", Answer Type "Numeric", "Add Selected" → listed as Enabled with type numeric`, async () => {
+        // 2 Dec 2026: the Questions table shows the type as "number"; the bank no longer offers a question once it is
+        // enabled, so a retry after a successful add finds it already listed instead of ticking it again.
+        const q = questionTable().locator('tbody tr').filter({ hasText: data.question }).first();
+        if (!(await q.isVisible().catch(() => false))) {
+          await openBank();
+          const row = bankRowOf(data.question);
+          await row.locator('input[type="checkbox"]').check();
+          await row.locator('select').nth(1).selectOption({ label: 'Numeric' });
+          const outcome = await submit('Add Selected'); s.observe(`message: ${outcome.message || '(none)'}`);
+          await closeForm(); await reload();
+        } else s.observe('already enabled by the previous attempt');
+        await expect(q).toBeVisible({ timeout: 15000 });
+        await expect(q.locator('td').nth(3)).toHaveText(/^\s*(numeric|number)\s*$/i);
+        await expect(q).toContainText('Enabled');
+        data.fdi48 = true;
+      }, { critical: true });
+    }, null);
+    await fdiOrgCase('PM-REG-FDI-49', 'First Delivery Inspection Config', "Enabling on one project doesn't spread", async s => {
+      await s.step(`Project selector: back to ${config.projectName} → project loads`, () => navigator.switchProject(config.projectName), { critical: true });
+      await s.step(`${config.projectName} › run set "${data.setName}" → "${data.question}" still type text and Enabled`, async () => {
+        await navigator.open('First Delivery Inspection Config');
+        await click(setTab(data.setName), data.setName);
+        const q = questionRow(data.question);
+        await expect(q).toBeVisible({ timeout: 15000 });
+        await expect(q.locator('td').nth(3)).toHaveText(/^\s*text\s*$/i);
+        await expect(q).toContainText('Enabled');
+      });
+    }, null);
     await sc('PM-REG-FDI-41', 'First Delivery Inspection Config', 'Reorder and regroup questions', async s => {
       const order = async () => (await questionTable().locator('tbody tr td:nth-child(2)').allInnerTexts()).map(clean);
       await s.step(`"Add Question": "FDI Q2 ${RUN}" (Text), then click "▲" on its row → question added and moves up`, async () => {
@@ -2284,7 +2351,24 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
       }, { critical: true });
     });
     const RAM_UNCONFIGURED = `Not run: ${SECOND_PROJECT}'s Configuration Options cannot be saved while its week fields are empty ("… is required"), and filling them would permanently configure that project (CFG-17 and the Setup Wizard checks need it unconfigured) – needs go-ahead`;
-    skip('PM-REG-CFG-18', OTHER, 'Currency is set per project', RAM_UNCONFIGURED);
+    // CFG-18 (user, 2 Dec 2026: the week fields must always hold values – empty ones are filled with 1 before saving).
+    await sc('PM-REG-CFG-18', OTHER, 'Currency is set per project', async s => {
+      await s.step(`${SECOND_PROJECT} › Configuration Options: empty alert-week fields filled with 1 (values are required); "Currency Type" set to another currency, "Save", reload → the new currency is kept`, async () => {
+        await navigator.open('Configuration Options');
+        const weeks = await weekValues();
+        if (weeks.some(v => !String(v).trim())) { await setWeeks(weeks.map(v => (String(v).trim() ? v : '1'))); s.observe(`week fields ${JSON.stringify(weeks)} → filled with 1 where empty`); }
+        data.ramCurrency = clean(await currencyButton().innerText());
+        const opts = (await dropdownOptions(currencyButton())).map(clean);
+        await page.keyboard.press('Escape').catch(() => null);
+        const target = opts.find(o => o && norm(o) !== norm(data.ramCurrency) && norm(o) !== norm(data.currencyOriginal || ''));
+        expect(target, 'another currency offered').toBeTruthy();
+        await choose(currencyButton(), target, 'Currency Type');
+        const message = await saveConfig(); await reload();
+        s.observe(`${SECOND_PROJECT}: ${data.ramCurrency} → ${target} · ${message || 'no message'}`);
+        await expect(currencyButton()).toHaveText(exactI(target));
+        data.ramCurrencyChanged = true;
+      }, { critical: true });
+    });
     await sc('PM-REG-FDI-06b', 'First Delivery Inspection Config', `NRVC_Hall unchanged while ${SECOND_PROJECT} differs`, async s => {
       await s.step(`Project selector: switch back to ${config.projectName} → project loads`, () => navigator.switchProject(config.projectName), { critical: true });
       await s.step(`Sidebar › "Configuration Options" → "Currency Type" still shows the original currency`, async () => {
@@ -2296,7 +2380,6 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
         expect((await fdiSettings()).map(item => item.checked)).toEqual(data.fdiInitial.map(item => item.checked));
       });
     }, null); // switches project first: no automatic page open
-    skip('PM-REG-PSC-05', OTHER, 'Menu item follows the Pre-Shipping toggle', RAM_UNCONFIGURED);
     await sc('PM-REG-FDI-06c', OTHER, `Restore ${SECOND_PROJECT}`, async s => {
       await s.step(`Project selector: switch to ${SECOND_PROJECT} → project loads`, () => navigator.switchProject(SECOND_PROJECT), { critical: true });
       await s.step(`FDI Settings on ${SECOND_PROJECT}: set "${SETTINGS[0]}" back to its original value, "Save", reload → restored (nothing to do if unchanged)`, async () => {
@@ -2304,6 +2387,31 @@ test('Project Management – Regression (part 2: data-creating)', async ({ page 
         await navigator.open('First Delivery Inspection Config');
         await setSetting(SETTINGS[0], data.ramFdi[0].checked); await saveFdi(); await reload();
         expect((await fdiSettings())[0].checked).toBe(data.ramFdi[0].checked);
+      });
+      await s.step(`Configuration Options on ${SECOND_PROJECT}: "Currency Type" back to its original value, "Save", reload → restored (nothing to do if unchanged)`, async () => {
+        if (!data.ramCurrencyChanged) { s.observe('nothing to restore'); return; }
+        await navigator.open('Configuration Options');
+        await choose(currencyButton(), data.ramCurrency, 'Currency Type'); await saveConfig(); await reload();
+        await expect(currencyButton()).toHaveText(exactI(data.ramCurrency));
+      });
+    }, null);
+    // PSC-05 (user, 2 Dec 2026: values are always entered on SCP_Testing_Ram). Still on SCP_Testing_Ram after FDI-06c.
+    await sc('PM-REG-PSC-05', OTHER, 'Menu item follows the Pre-Shipping toggle', async s => {
+      const entry = () => navigator.hasMenuEntry('PreShipping Checklist').catch(() => false);
+      await s.step(`${SECOND_PROJECT} › Configuration Options: record "Pre-Shipping Checklist" → the Project Settings menu shows "PreShipping Checklist" only while it is On`, async () => {
+        await navigator.open('Configuration Options');
+        data.ramPre = (await toggleState(configToggle('Pre-Shipping Checklist'))) === 'true';
+        s.observe(`Pre-Shipping Checklist ${data.ramPre ? 'On' : 'Off'} · menu entry ${(await entry()) ? 'shown' : 'hidden'}`);
+        expect(await entry()).toBe(data.ramPre);
+      }, { critical: true });
+      await s.step('Switch it to the other state, "Save", reload → the menu entry follows; switch back, "Save" → follows again (original restored)', async () => {
+        for (const on of [!data.ramPre, data.ramPre]) {
+          await navigator.open('Configuration Options');
+          if (((await toggleState(configToggle('Pre-Shipping Checklist'))) === 'true') !== on) await click(configToggle('Pre-Shipping Checklist'), 'Pre-Shipping Checklist');
+          await saveConfig(); await page.reload({ waitUntil: 'domcontentloaded' }); await navigator.ready();
+          const shown = await entry(); s.observe(`toggle ${on ? 'On' : 'Off'} → menu entry ${shown ? 'shown' : 'hidden'}`);
+          expect(shown, `menu entry while ${on ? 'On' : 'Off'}`).toBe(on);
+        }
       });
       await s.step(`Project selector: switch back to ${config.projectName} → project loads`, () => navigator.switchProject(config.projectName));
     }, null);

@@ -159,10 +159,10 @@ test('Configuration Options – live effects', async ({ page, browserName }) => 
       };
       // Creation notices ("New submittal '…' was added") are not batch alerts.
       const mentions = (rows, d) => rows.filter(r => !/was added/i.test(r) && (r.includes(d.number) || r.includes(d.material || '') && r.includes(d.roj)));
-      const verify = (id, title, key, expected) => run.scenario(meta(id, title), async s => {
+      const verify = (id, title, key, expected, kind) => !seed[key] ? run.skip(meta(id, title), `No ${key} seed in the run of ${new Date(seed.seededAt).toLocaleDateString('en-GB')} (seed added 2 Dec 2026): seeded by this run, checked after the next 05:00–06:00 IST batch`) : run.scenario(meta(id, title), async s => {
         await s.step(`Management Dashboard › Alerts (after the ${new Date(seed.seededAt).toLocaleDateString('en-GB')} batch) → seed ${seed[key].number} (Date Required on Site ${seed[key].roj}) ${expected ? 'has an alert' : 'has no alert'}`, async () => {
-          let all = await alertRows(seed[key].number); let hits = mentions(all, seed[key]);
-          if (!hits.length && seed[key].material) { const more = await alertRows(seed[key].material); s.observe(`search ${seed[key].material}: ${more.length} row(s) – ${more.slice(0, 6).map(r => r.slice(0, 140)).join(' ¦ ')}`); all = all.concat(more); hits = mentions(all, seed[key]); }
+          let all = await alertRows(seed[key].number); let hits = mentions(all, seed[key]).filter(r => !kind || kind.test(r));
+          if (!hits.length && seed[key].material) { const more = await alertRows(seed[key].material); s.observe(`search ${seed[key].material}: ${more.length} row(s) – ${more.slice(0, 6).map(r => r.slice(0, 140)).join(' ¦ ')}`); all = all.concat(more); hits = mentions(all, seed[key]).filter(r => !kind || kind.test(r)); }
           s.observe(`search ${seed[key].number}: ${all.length} row(s) – ${all.slice(0, 4).map(r => r.slice(0, 120)).join(' ¦ ') || 'none'}`);
           s.observe(hits.length ? hits[0].slice(0, 200) : `no alert mentions ${seed[key].number}`);
           expect(hits.length > 0, expected ? `No daily-batch alert for ${seed[key].number}` : `Alert outside the 1-week window for ${seed[key].number}`).toBe(expected);
@@ -171,22 +171,26 @@ test('Configuration Options – live effects', async ({ page, browserName }) => 
       await verify('PM-REG-CFG-13', 'Not-ordered alert raised by the daily batch (1 week)', 'notOrdered', true);
       await verify('PM-REG-CFG-15', 'Lead-time-not-confirmed alert raised by the daily batch (1 week)', 'notConfirmed', true);
       await verify('PM-REG-CFG-16', 'No alert outside the 1-week window (Required on Site in 3 weeks)', 'control', false);
+      // CFG-14 (user, 2 Dec 2026: "the not-booked alert will be triggered"): ordered, Required on Site in 6 days, not on a load.
+      await verify('PM-REG-CFG-14', 'Not-booked alert raised by the daily batch (1 week)', 'notBooked', true, /book/i);
     } else {
-      for (const [id, title] of [['PM-REG-CFG-13', 'Not-ordered alert raised by the daily batch (1 week)'], ['PM-REG-CFG-15', 'Lead-time-not-confirmed alert raised by the daily batch (1 week)'], ['PM-REG-CFG-16', 'No alert outside the 1-week window']])
+      for (const [id, title] of [['PM-REG-CFG-13', 'Not-ordered alert raised by the daily batch (1 week)'], ['PM-REG-CFG-15', 'Lead-time-not-confirmed alert raised by the daily batch (1 week)'], ['PM-REG-CFG-16', 'No alert outside the 1-week window'], ['PM-REG-CFG-14', 'Not-booked alert raised by the daily batch (1 week)']])
         run.skip(meta(id, title), seed ? `Seeded on ${new Date(seed.seededAt).toLocaleString('en-GB')}; verify after the next 05:00–06:00 IST batch (run this suite again after 06:00 tomorrow)` : 'Seeded by this run; verify after the next 05:00–06:00 IST batch');
     }
     await run.scenario(meta('CFL-SEED', 'Seed submittals for the next alert batch (CFG-13/15/16)', 'Setup'), async s => {
-      await s.step(`Run submittals: N (not ordered, Required on Site ${gb(plusDays(6))}), L (ordered with PO, lead time not confirmed, ${gb(plusDays(6))}), C (control, not ordered, ${gb(plusDays(21))}) → saved to reports/cfg-alert-seed.json`, async () => {
+      await s.step(`Run submittals: N (not ordered, Required on Site ${gb(plusDays(6))}), L (ordered with PO, lead time not confirmed, ${gb(plusDays(6))}), B (ordered with PO, not on a load – CFG-14, ${gb(plusDays(6))}), C (control, not ordered, ${gb(plusDays(21))}) → saved to reports/cfg-alert-seed.json`, async () => {
         const out = { seededAt: stamp.toISOString(), run: RUN };
         await newSubmittal('N'); await k.addComponent({ rojDate: plusDays(6), qty: 1 });
         out.notOrdered = { number: `${RUN}-SUB-N`, roj: gb(plusDays(6)), material: MATERIAL };
         await newSubmittal('L'); await k.addComponent({ rojDate: plusDays(6), qty: 1, po: `${RUN}-PO-L`, poDate: poToday() });
         out.notConfirmed = { number: `${RUN}-SUB-L`, roj: gb(plusDays(6)), material: MATERIAL };
+        await newSubmittal('B'); await k.addComponent({ rojDate: plusDays(6), qty: 1, po: `${RUN}-PO-B`, poDate: poToday() });
+        out.notBooked = { number: `${RUN}-SUB-B`, roj: gb(plusDays(6)), material: MATERIAL };
         await newSubmittal('C'); await k.addComponent({ rojDate: plusDays(21), qty: 1 });
         out.control = { number: `${RUN}-SUB-C`, roj: gb(plusDays(21)), material: MATERIAL };
         // Keep the earlier seed until it has been verified on a later day.
         if (!seed || batchDone) fs.writeFileSync(SEED_FILE, JSON.stringify(out, null, 1));
-        s.observe(`seed ${batchDone || !seed ? 'stored' : 'kept the earlier, unverified seed'}: ${out.notOrdered.number}, ${out.notConfirmed.number}, ${out.control.number}`);
+        s.observe(`seed ${batchDone || !seed ? 'stored' : 'kept the earlier, unverified seed'}: ${out.notOrdered.number}, ${out.notConfirmed.number}, ${out.notBooked.number}, ${out.control.number}`);
       });
     });
   } });

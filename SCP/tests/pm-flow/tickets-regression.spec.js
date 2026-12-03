@@ -14,6 +14,7 @@ const { PlatformChooserPage } = require('../../pages/platform-chooser.page');
 const { ProjectSelectorPage } = require('../../pages/project-selector.page');
 const { SiteSelectorPage } = require('../../pages/site-selector.page');
 const { writeUpload } = require('./support/pm-workbook');
+const { waitForFdiRows } = require('./support/fdi-list');
 const { readWorkbook } = require('../../utils/bulk-upload/inventory-workbook');
 
 const SUITE = 'Ticket Regression';
@@ -364,7 +365,10 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
         expect(c.lead_time_in_weeks).toBe(1); expect(c.lead_time_confirmed_flag).toBe(false);
       });
     });
-    await sc517('T517-15', 'Bulk Edit Roll Back restores lead times', 'Bulk Edit', async s => {
+    // T517-15 (3 Dec 2026, dev team): Bulk Edit does not change the lead time confirmation; a Procurement Log user confirms
+    // the lead time on the submittal itself. Roll Back brings back the suppliers and the lead time, and Lead Time Confirmed
+    // stays False until the user confirms it again (SCP-DEF-075 withdrawn).
+    await sc517('T517-15', 'Bulk Edit Roll Back restores suppliers and lead times; lead time confirmed per submittal', 'Bulk Edit', async s => {
       await s.step('Review banner of the T517-13 batch › "Roll Back" → banner gone', async () => {
         expect(bulk.batch, 'batch applied by T517-13').toBeTruthy();
         const bar = reviewBar();
@@ -376,13 +380,21 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
         await expect(bar).toBeHidden({ timeout: 30000 });
         bulk.rolledBack = true;
       }, { critical: true });
-      await s.step(`A and B are back on ${SECOND_SUPPLIER}; B's lead time is 2 weeks and Confirmed again`, async () => {
+      await s.step(`A and B are back on ${SECOND_SUPPLIER}; B's lead time is 2 weeks again (Lead Time Confirmed is not set by Bulk Edit)`, async () => {
         expect((await submittal(subs.A.number)).supplier_name).toBe(SECOND_SUPPLIER);
         expect((await submittal(subs.B.number)).supplier_name).toBe(SECOND_SUPPLIER);
         const [c] = await schedules(subs.B.id);
         s.observe(`B: lead time ${c.lead_time_in_weeks} week(s), confirmed ${c.lead_time_confirmed_flag}`);
         expect(c.lead_time_in_weeks, 'lead time restored').toBe(2);
-        expect(c.lead_time_confirmed_flag, 'Lead Time Confirmed restored').toBe(true);
+      });
+      await s.step('Open B › component row "⋯" › "Lead time": 2, tick confirm, "Submit" → the Procurement Log user confirms the lead time on the submittal: 2 weeks, Confirmed', async () => {
+        await fresh(); await k.search(subs.B.number); await k.openSubmittal(subs.B.description);
+        await k.componentAction(MATERIAL, 'Lead time');
+        const m = k.dialog('Update Lead Time', 'Submit');
+        await m.getByRole('spinbutton').fill('2'); await m.getByRole('checkbox').check();
+        await m.getByRole('button', { name: 'Submit', exact: true }).click();
+        await expect.poll(async () => (await schedules(subs.B.id))[0].lead_time_confirmed_flag, { timeout: 20000, message: 'Lead Time Confirmed after the individual confirmation' }).toBe(true);
+        expect((await schedules(subs.B.id))[0].lead_time_in_weeks).toBe(2);
       });
     });
     // Safety net: a batch this run applied must not stay in review (it blocks Procurement Log search for later suites).
@@ -741,12 +753,18 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
     });
 
     run.skip(meta('T508-17', M508, 'Bulk Upload Status matches the outcome', 'Deferred'), 'Needs a fully failed upload file (every row rejected without a decision step); next step');
-    // T508-18 (22 Nov 2026): the Supplier account, in its own browser context, must not be offered the material upload.
+    // T508-18 (3 Dec 2026, dev team): a non-Project-Admin user can upload when the upload feature is ticked for them in the
+    // Super Admin app, otherwise not (SCP-DEF-076 withdrawn). The ticked access reaches SCP as the user's role permissions on
+    // the project (GET /api/sso/users/me/ → projects[].role.permissions; Material Add = "material:add"). The Supplier account,
+    // in its own browser context, must be offered "Upload" on Material Master exactly when it has that access.
     const supAcct = config.accounts.supplier || {};
-    if (!supAcct.username) run.skip(meta('T508-18', M508, 'Non-Project-Admin has no upload', 'Negative'), 'SCP_SUPPLIER_USERNAME / PASSWORD not set');
-    else await run.scenario(meta('T508-18', M508, 'Non-Project-Admin has no upload', 'Negative'), async s => {
+    const T508_18 = ['T508-18', M508, 'Non-Project-Admin: material upload follows the access set in Super Admin', 'Negative'];
+    if (!supAcct.username) run.skip(meta(...T508_18), 'SCP_SUPPLIER_USERNAME / PASSWORD not set');
+    else await run.scenario(meta(...T508_18), async s => {
       const ctx = await page.context().browser().newContext({ viewport: SHELL_VIEWPORT, baseURL: config.baseUrl }).then(prepareContext);
       const sp = await ctx.newPage();
+      let me = null; // the app's own GET /api/sso/users/me/ (authenticated by the app; a page fetch is not)
+      sp.on('response', async r => { if (/\/api\/sso\/users\/me\/?$/.test(new URL(r.url()).pathname) && r.ok()) { const j = await r.json().catch(() => null); if (j) me = j; } });
       try {
         await s.step('Supplier window: sign in with the Supplier account → SCP opens (directly or via the platform chooser) on /management-dashboard', async () => {
           await sp.goto(config.loginUrl, { waitUntil: 'domcontentloaded' });
@@ -756,12 +774,22 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
           await expect(sp).toHaveURL(/\/management-dashboard\/?$/, { timeout: 30000 });
           await new ProjectSelectorPage(sp, config).ensureProject(config.projectName);
         }, { critical: true });
-        await s.step('Supplier: left menu has no "Project Management" › Material Master; opening /material-master directly offers no "Upload" / "Upload File"', async () => {
+        let canUpload = null;
+        await s.step(`Supplier: read its access on ${config.projectName} (set in the Super Admin app) → the role and whether the material upload ("material:add") is granted`, async () => {
+          await expect.poll(() => !!me, { timeout: 20000, message: 'the app loaded the signed-in user (users/me)' }).toBe(true);
+          const u = (me && (me.data || me)) || {};
+          const pr = (u.projects || []).find(p => p.name === config.projectName) || {};
+          const perms = (pr.role || {}).permissions || [];
+          s.observe(`role "${(pr.role || {}).name}"; material / upload access: ${perms.filter(x => /material|upload|import/i.test(x)).join(', ') || 'none'}`);
+          expect(perms.length, `the Supplier's permissions on ${config.projectName} were read`).toBeGreaterThan(0);
+          canUpload = perms.includes('material:add');
+        });
+        await s.step('Supplier: open Material Master (/material-master) → "Upload" is offered when the upload access is granted, and not offered when it is not', async () => {
           const pmMenu = await sp.locator('nav').getByRole('button', { name: 'Project Management', exact: true }).first().isVisible().catch(() => false);
           await sp.goto('/material-master', { waitUntil: 'domcontentloaded' }); await plKit(sp).settle(3000);
           const upload = await sp.locator('main').getByRole('button', { name: /^(Upload|Upload File)$/ }).first().isVisible().catch(() => false);
-          s.observe(`PM menu ${pmMenu ? 'shown' : 'hidden'}; /material-master → ${new URL(sp.url()).pathname}; Upload ${upload ? 'offered' : 'not offered'}`);
-          expect(upload, 'material bulk upload offered to the Supplier').toBe(false);
+          s.observe(`PM menu ${pmMenu ? 'shown' : 'hidden'}; /material-master → ${new URL(sp.url()).pathname}; upload access ${canUpload ? 'granted' : 'not granted'}; Upload ${upload ? 'offered' : 'not offered'}`);
+          expect(upload, canUpload ? 'Upload not offered although the upload access is granted' : 'Upload offered although the upload access is not granted').toBe(canUpload);
         });
       } finally { await ctx.close().catch(() => null); }
     });
@@ -773,8 +801,8 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
     const SOURCE = process.env.SCP_TKT548_SOURCE_SET || 'CLD548 Source';
     const ALT_SOURCE = process.env.SCP_TKT548_ALT_SOURCE_SET || 'Phone';
     const ALL_CAT_ORG = process.env.SCP_TKT548_ALL_CATEGORIES_ORG_SET || 'Spade General Site Arrival';
-    const SECOND_PROJECT = process.env.SCP_FDI_SECOND_PROJECT || ''; // project id in the same organisation
-    const OTHER_ORG_PROJECT = process.env.SCP_TKT548_OTHER_ORG_PROJECT || ''; // project id in another organisation
+    let SECOND_PROJECT = process.env.SCP_FDI_SECOND_PROJECT || ''; // project id in the same organisation
+    let OTHER_ORG_PROJECT = process.env.SCP_TKT548_OTHER_ORG_PROJECT || ''; // project id in another organisation
     const ORG = `Org548 ${RUN}`;
     const ORG_RENAMED = `Org548 ${RUN} renamed`;
     const COPY = `Copy548 ${RUN}`;
@@ -937,6 +965,50 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
         expect((await orgDetail(data.org548)).items.map(i => i.question_text)).toEqual(data.org548Items);
       });
     });
+    // T548-16 (user, 2 Dec 2026: "need to automate"): a bank question used in an organisation set cannot be deleted. The run's
+    // copy set holds the questions of the run's organisation set (automation-made "CLD548 Source" questions – no real data).
+    // Runs before T548-06, which replaces the organisation set's contents.
+    const bankGuard = await scCopy('T548-16', 'Bank question used in an organisation set cannot be deleted', 'Negative', async s => {
+      const qRows = () => fdiMain().locator('table').filter({ has: page.getByText('Added On') }).first().locator('tbody tr');
+      // 2 Dec 2026: "Delete" on a project set's question only removes it from that project ("Question removed from this
+      // project."); the bank has no delete action, so the bank question must stay in the organisation set.
+      await s.step(`Select "${COPY}" › first question › "Delete", confirm → "Question removed from this project."; the bank question stays in "${ORG}" (the bank offers no delete)`, async () => {
+        await fdiConfig(); await chip(COPY).click(); await k.settle(1000);
+        const before = await qRows().count(); const text = (await qRows().first().innerText()).replace(/\s+/g, ' ');
+        data.t16Question = (text.match(/^\d+\s*▲?\s*▼?\s*(.+?)\s+—/) || [])[1] || text.slice(0, 60);
+        const accept = d => d.accept().catch(() => null); page.on('dialog', accept);
+        // The toast is short-lived: wait for it from the moment of the click (a 2.5 s settle missed it on 2 Dec).
+        const toast = page.getByText(/removed from this project|cannot be deleted|in use/i).first();
+        let msg = '';
+        try {
+          await qRows().first().getByRole('button', { name: 'Delete', exact: true }).click(); await k.settle(500);
+          const yes = page.locator(OVERLAY).filter({ visible: true }).last().getByRole('button', { name: /^(Delete|Yes|Confirm|OK)$/i }).first();
+          if (await yes.isVisible().catch(() => false)) await yes.click();
+          msg = await toast.waitFor({ state: 'visible', timeout: 8000 }).then(() => toast.innerText()).catch(() => '');
+          await k.settle(1500);
+        } finally { page.off('dialog', accept); }
+        await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(1500); await chip(COPY).click(); await k.settle(1000);
+        const after = await qRows().count();
+        s.observe(`"${data.t16Question}": rows ${before} → ${after} · message: ${msg || '(none)'}`);
+        data.t16Deleted = after < before;
+        if (data.t16Deleted) expect(msg, 'removed from the project only').toMatch(/removed from this project/i);
+        const orgItems = (await orgDetail(data.org548)).items.map(i => i.question_text);
+        s.observe(`"${ORG}" still holds: ${orgItems.join(' | ')}`);
+        expect(orgItems, 'bank question kept in the organisation set').toEqual(data.org548Items);
+      }, { attempts: 1 });
+    });
+    // T548-11 needs an organisation set that holds a deleted bank question; the app refuses that delete (T548-16).
+    if (bankGuard && bankGuard.status === 'Passed') run.skip(meta('T548-11', M548, 'Deleted bank question is skipped on create', 'Negative'), 'Cannot be set up through the app (2 Dec 2026): the organisation bank offers no delete, and "Delete" in a project set only removes the question from that project (T548-16) – so no organisation set can hold a deleted bank question');
+    else run.skip(meta('T548-11', M548, 'Deleted bank question is skipped on create', 'Negative'), `T548-16 did not pass${data.t16Deleted ? ` – the delete of "${data.t16Question}" went through; check "Create in this project" from "${ORG}" by hand` : ''}`);
+    // User 2 Dec 2026: the second project of the organisation is "Apple-India". Its id (and any project of another
+    // organisation) is read from the signed-in session when the environment does not name one.
+    if (!SECOND_PROJECT || !OTHER_ORG_PROJECT) {
+      const { ProjectSelectorPage } = require('../../pages/project-selector.page');
+      const mine = await new ProjectSelectorPage(page, config).sessionProjects().catch(() => []);
+      const here = mine.find(p => p.name.toLowerCase() === config.projectName.toLowerCase());
+      if (!SECOND_PROJECT) SECOND_PROJECT = (mine.find(p => p.name === (process.env.SCP_SECOND_PROJECT_NAME || 'Apple-India') && (!here || p.organization === here.organization)) || {}).ref || '';
+      if (!OTHER_ORG_PROJECT && here) OTHER_ORG_PROJECT = (mine.find(p => p.organization && p.organization !== here.organization) || {}).ref || '';
+    }
     if (SECOND_PROJECT || OTHER_ORG_PROJECT) await sc548('T548-04', 'Organisation sets are shared within the organisation only', 'Integration', async s => {
       if (SECOND_PROJECT) await s.step(`Project ${SECOND_PROJECT} (same organisation) lists "${ORG}" (AC 5)`, async () => {
         expect((await orgSets(SECOND_PROJECT)).map(x => x.name)).toContain(ORG);
@@ -965,8 +1037,10 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
         expect(org.question_count).toBe(alt.question_count);
         expect([...org.suggested_category_names].sort()).toEqual(alt.categories.map(c => c.name).sort());
       });
-      if (okCopy) await s.step(`Copy "${COPY}" keeps its ${data.org548Items.length} question(s) (AC 12)`, async () => {
-        expect((await projectSet(COPY)).question_count).toBe(data.org548Items.length);
+      // T548-16 (runs first) removes one question from the copy on purpose ("removed from this project"): the copy keeps
+      // what it had after that, i.e. one question fewer than the organisation set when the delete went through.
+      if (okCopy) await s.step(`Copy "${COPY}" keeps its question(s) – ${data.org548Items.length} less the one T548-16 removed, if any (AC 12)`, async () => {
+        expect((await projectSet(COPY)).question_count).toBe(data.org548Items.length - (data.t16Deleted ? 1 : 0));
       });
     });
     await sc548('T548-05', 'Rename: same rule as saving; the copy shows the new name', 'Positive', async s => {
@@ -1010,20 +1084,23 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
       });
     });
     await sc548('T548-14', 'Delete: removed from the list; the copy keeps its questions and shows "(deleted)"', 'Positive', async s => {
-      await s.step(`Row "${ORG_RENAMED}" › Delete, confirm`, async () => {
+      // The rename case (T548-13) may not have run (e.g. --only): delete the set under whichever name it has now.
+      const target = (await orgSet(ORG_RENAMED)) ? ORG_RENAMED : ORG;
+      await s.step(`Row "${target}" › Delete, confirm`, async () => {
         await fdiConfig();
-        await (await orgRow(ORG_RENAMED)).getByRole('button', { name: 'Delete', exact: true }).click();
+        await (await orgRow(target)).getByRole('button', { name: 'Delete', exact: true }).click();
         // Delete asks inline: a red row under the set ("…? Question sets already created from it in any project are not changed.").
         const ask = (await orgSection()).getByRole('row').filter({ hasText: /Question sets already created from it in any project are not changed/ }).last();
         await expect(ask).toBeVisible();
         s.observe((await ask.innerText()).replace(/\s+/g, ' ').slice(0, 200));
         await ask.getByRole('button', { name: /^(Delete|Yes|Confirm)/ }).first().click();
-        await expect.poll(async () => !!(await orgSet(ORG_RENAMED)), { timeout: 15000 }).toBe(false);
+        await expect.poll(async () => !!(await orgSet(target)), { timeout: 15000 }).toBe(false);
       });
       if (okCopy) await s.step(`Copy "${COPY}": "(deleted)" with the name at copy time, questions unchanged (AC 7, 18)`, async () => {
         const c = await projectSet(COPY);
         expect(c.created_from.deleted).toBe(true);
-        expect(c.question_count).toBe(data.org548Items.length);
+        // T548-16 removes one question from this copy when it runs ("removed from this project").
+        expect(c.question_count).toBe(data.org548Items.length - (data.t16Deleted ? 1 : 0));
         await page.reload({ waitUntil: 'domcontentloaded' }); await k.settle(1500);
         await chip(COPY).click(); await k.settle(800);
         await expect(createdFrom()).toContainText('(deleted)');
@@ -1040,11 +1117,49 @@ test('Ticket regression – BUGS-517, 543, 508, 507, 548, 155', async ({ page })
       });
     });
     for (const [id, title, why] of [
-      ['T548-11', 'Deleted bank question is skipped on create', 'Needs an organisation set holding a bank-deleted question, which the app blocks (AC 20); prepared by a developer'],
-      ['T548-12', 'Create is all-or-nothing (two-tab race)', 'Manual: needs two tabs racing for one category'],
-      ['T548-16', 'Bank question used in an organisation set cannot be deleted', 'Not automated: a failing guard would delete a real bank question'],
-      ['T548-18', 'View-only user has no organisation actions', 'Needs a working fdi:view-only account (SCP_SUPPLIER_* sign-in)']
+      ['T548-12', 'Create is all-or-nothing (two-tab race)', 'Manual check (user, 2 Dec 2026): needs two tabs racing for one category – kept manual and reported to the team']
     ]) run.skip(meta(id, M548, title, 'Deferred'), why);
+    // T548-18 (automated 2 Dec 2026, user rule): inspectors are assigned per material in Project Management › FDI
+    // Configuration › "Add Inspector"; every other project user except the Project Admin sees the FDI records and cannot
+    // modify them. Checked with the Supplier account (not a Project Admin, not an inspector).
+    const viewer = config.accounts.supplier || {};
+    if (!viewer.username) run.skip(meta('T548-18', M548, 'Non-inspector user can view FDI but not modify', 'Role'), 'SCP_SUPPLIER_USERNAME / PASSWORD not set');
+    else await run.scenario(meta('T548-18', M548, 'Non-inspector user can view FDI but not modify', 'Role'), async s => {
+      const ctx = await page.context().browser().newContext({ viewport: SHELL_VIEWPORT, baseURL: config.baseUrl }).then(prepareContext);
+      const vp = await ctx.newPage(); const vm = vp.locator('main');
+      const MODIFY = /^(Self Assign|Assign|Reassign|Unassign Self|Fill Inspection Report|Add Inspector|Invite|New Question Set|Add Question|Create from Organisation Set|Save)$/;
+      try {
+        await s.step('Supplier window (not Project Admin, not an inspector): sign in → SCP on the project', async () => {
+          await vp.goto(config.loginUrl, { waitUntil: 'domcontentloaded' });
+          await new LoginPage(vp).login(viewer.username, viewer.password);
+          await vp.waitForURL(u => /platforms\/choose/i.test(u.pathname) || u.origin === new URL(config.baseUrl).origin, { timeout: 45000 });
+          if (/platforms\/choose/i.test(vp.url())) await new PlatformChooserPage(vp, config).openSupplyChainPlanner();
+          await new ProjectSelectorPage(vp, config).ensureProject(config.projectName);
+        }, { critical: true });
+        await s.step('First Delivery Inspections → the inspection rows are listed (view) and no row offers Self Assign / Assign / Reassign / Fill Inspection Report / Unassign Self', async () => {
+          const once = async () => {
+            await vp.goto('/first-delivery-inspections', { waitUntil: 'domcontentloaded' }); await plKit(vp).settle(3000);
+            const g = vm.getByRole('checkbox', { name: /Group by (material category|CSI division)/i });
+            if (await g.isChecked().catch(() => false)) { await g.uncheck(); await plKit(vp).settle(2000); }
+          };
+          await once(); const loaded = await waitForFdiRows(vp, once);
+          const table = vm.locator('table').filter({ has: vp.getByRole('columnheader', { name: 'Outcome' }) }).first();
+          const rows = await table.locator('tbody tr').filter({ has: vp.locator('td') }).filter({ hasNotText: /No inspections found/i }).count();
+          const actions = [...new Set((await table.locator('tbody button').allInnerTexts()).map(t => t.trim()).filter(Boolean))];
+          s.observe(`${rows} row(s) (list ${loaded.empty ? 'did not load' : `loaded after ${loaded.attempts} attempt(s)`}); row actions: ${actions.join(', ') || '(none)'}`);
+          expect(rows, 'FDI records visible to the user').toBeGreaterThan(0);
+          expect(actions.filter(a => MODIFY.test(a)), 'actions that modify an inspection').toEqual([]);
+        });
+        await s.step('Project Management › First Delivery Inspection Config (by URL) → no Add Inspector / Invite / question-set or question actions, no Save', async () => {
+          await vp.goto('/first-delivery-inspection-config', { waitUntil: 'domcontentloaded' }); await plKit(vp).settle(3000);
+          const path = new URL(vp.url()).pathname;
+          const actions = [...new Set((await vm.getByRole('button').allInnerTexts().catch(() => [])).map(t => t.replace(/\s+/g, ' ').trim()).filter(Boolean))];
+          const offered = actions.filter(a => MODIFY.test(a));
+          s.observe(`${path}: modify actions offered: ${offered.join(', ') || '(none)'}`);
+          expect(offered, 'FDI configuration actions offered to the user').toEqual([]);
+        });
+      } finally { await ctx.close().catch(() => null); }
+    });
 
     // =============== BUGS-155 – Subcontractor and the pre-shipping checklist ===============
     // Rule (updated by the user on 22 Nov 2026): a subcontractor CAN fill the pre-shipping checklist, and can approve a

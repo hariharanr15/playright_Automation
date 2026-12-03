@@ -26,7 +26,9 @@ test('Enterprise View: CSV exact business values and selected dates', async ({ r
   }
 });
 test('Enterprise View: independent Procurement open-submittal reconciliation', async ({ readonly: ctx }, info) => {
-  test.setTimeout(300000);
+  // 2 Dec 2026: the independent source read covers every accessible project (7 on staging, NRVC_Hall with ~700
+  // submittals) and no longer finishes in 5 minutes.
+  test.setTimeout(900000);
   const view = new EnterpriseViewPage(ctx.page); const data = await view.load();
   const fields = ctx.page.locator('main input');
   const values = await fields.evaluateAll(es => es.map(e => e.value)); expect(values).toHaveLength(2);

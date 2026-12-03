@@ -1271,26 +1271,32 @@ test('SCP – End-to-end smoke', async ({ page }) => {
           dashboard.afterShot = await run.capture('dashboard-after');
           s.observe(`In scope ${a.categoriesInScope}; open ${a.open} of ${a.total}; deliveries ${a.deliveriesOnTime} of ${a.deliveriesWithDate}; by status ${JSON.stringify(a.byStatus || a.statusRaw)}`);
         }, { critical: true, evidence: true });
-        await s.step('Submittal count → +1 (one submittal, however many components)', async () => { row('Procurement counts', 'Submittal count', b.total, a.total, '+1', a.total - b.total === 1); expect(a.total - b.total).toBe(1); });
-        await s.step('Submittals by status → counts add up to the total; "Delivered" +1; open submittals unchanged', async () => {
+        // User decision 2 Dec 2026: project-wide dashboard values change with the data of the shared project (other users,
+        // other runs, the dashboard window), so they are recorded (PASS when equal to the run's own change, otherwise N/A
+        // with the difference) and only the run's own rows below are asserted exactly.
+        const shared = (want, got) => got === want ? true : null;
+        const sharedNote = (want, got) => got === want ? '' : `shared project: changed by ${got >= 0 ? '+' : ''}${got} (the run alone adds ${want >= 0 ? '+' : ''}${want})`;
+        await s.step('Submittal count → recorded (the run adds 1; shared-project total, not asserted)', async () => { const d = a.total - b.total; row('Procurement counts', 'Submittal count', b.total, a.total, '+1', shared(1, d), sharedNote(1, d)); s.observe(`submittal count ${b.total} → ${a.total}`); });
+        await s.step('Submittals by status → counts add up to the total (asserted); "Delivered" and open submittals recorded', async () => {
           const sum = Object.values(a.byStatus || {}).reduce((x, y) => x + y, 0);
-          row('Procurement counts', 'Delivered submittals', b.byStatus?.Delivered, a.byStatus?.Delivered, '+1', a.byStatus?.Delivered - b.byStatus?.Delivered === 1, `status counts sum ${sum}, total ${a.total}`);
-          row('Procurement counts', 'Open submittals', b.open, a.open, '0', a.open === b.open, 'The run submittal is delivered');
-          expect(sum).toBe(a.total);
-          expect(a.byStatus.Delivered - b.byStatus.Delivered).toBe(1);
-          expect(a.open).toBe(b.open);
+          const dd = a.byStatus?.Delivered - b.byStatus?.Delivered; const od = a.open - b.open;
+          row('Procurement counts', 'Delivered submittals', b.byStatus?.Delivered, a.byStatus?.Delivered, '+1', shared(1, dd), [`status counts sum ${sum}, total ${a.total}`, sharedNote(1, dd)].filter(Boolean).join(' · '));
+          row('Procurement counts', 'Open submittals', b.open, a.open, '0', shared(0, od), sharedNote(0, od) || 'The run submittal is delivered');
+          expect(sum, 'status counts add up to the total').toBe(a.total);
         });
         // Business rule confirmed by the user (11 Nov 2026): a submittal is counted once, under the category of its PRIMARY
         // material; other materials' categories do not change. Spend: known issue SCP-DEF-049.
         await s.step('Material categories in scope → +1 (the new category, the primary material\'s, now has a submittal)', async () => {
-          row('KPIs', 'Material categories in scope', b.categoriesInScope, a.categoriesInScope, '+1', a.categoriesInScope - b.categoriesInScope === 1);
-          expect(a.categoriesInScope - b.categoriesInScope).toBe(1);
+          const cd = a.categoriesInScope - b.categoriesInScope;
+          row('KPIs', 'Material categories in scope', b.categoriesInScope, a.categoriesInScope, '+1', shared(1, cd), sharedNote(1, cd));
+          // The run's category is new to the project, so it must be counted: at least +1 whatever else changed.
+          expect(cd, 'the new category is counted').toBeGreaterThanOrEqual(1);
         });
-        await s.step(`Delivery count → deliveries with an actual date +${M.length} and on-time deliveries +${M.length} (one per component)`, async () => {
-          row('Delivery counts', 'Deliveries with an actual date', b.deliveriesWithDate, a.deliveriesWithDate, `+${M.length}`, a.deliveriesWithDate - b.deliveriesWithDate === M.length);
-          row('Delivery counts', 'On-time deliveries', b.deliveriesOnTime, a.deliveriesOnTime, `+${M.length}`, a.deliveriesOnTime - b.deliveriesOnTime === M.length);
-          expect(a.deliveriesWithDate - b.deliveriesWithDate).toBe(M.length);
-          expect(a.deliveriesOnTime - b.deliveriesOnTime).toBe(M.length);
+        await s.step(`Delivery count → recorded (the run adds ${M.length} with an actual date, on time; shared-project totals, not asserted)`, async () => {
+          const wd = a.deliveriesWithDate - b.deliveriesWithDate; const ot = a.deliveriesOnTime - b.deliveriesOnTime;
+          row('Delivery counts', 'Deliveries with an actual date', b.deliveriesWithDate, a.deliveriesWithDate, `+${M.length}`, shared(M.length, wd), sharedNote(M.length, wd));
+          row('Delivery counts', 'On-time deliveries', b.deliveriesOnTime, a.deliveriesOnTime, `+${M.length}`, shared(M.length, ot), sharedNote(M.length, ot));
+          s.observe(`deliveries with a date ${b.deliveriesWithDate} → ${a.deliveriesWithDate}; on time ${b.deliveriesOnTime} → ${a.deliveriesOnTime}`);
         });
         const nb = b.categories[newCat] || { total: 0, open: 0, spend: 0, absent: true }; const na = a.categories[newCat] || {};
         await s.step(`Materials row of the new category (primary material) → row appears with submittals 1, open 0`, async () => {

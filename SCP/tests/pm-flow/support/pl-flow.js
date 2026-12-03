@@ -53,7 +53,8 @@ function plKit(page) {
         await expect(page).toHaveURL(/\/management-dashboard\/?$/, { timeout: 30000 });
       }, { critical: true });
       await s.step(`Header project selector › choose "${config.projectName}" → project name shown in the header`, () => new ProjectSelectorPage(page, config).ensureProject(config.projectName), { critical: true });
-      await s.step(`Header site selector › choose "${SITE}" → site name shown in the header`, () => new SiteSelectorPage(page).ensureSite(SITE), { critical: true });
+      // SCP_PL_SITE=none: a project without any site yet (e.g. Apple-India before its Setup Wizard, 2 Dec 2026).
+      if (SITE !== 'none') await s.step(`Header site selector › choose "${SITE}" → site name shown in the header`, () => new SiteSelectorPage(page).ensureSite(SITE), { critical: true });
     },
     // "Choose user" lists only the first 25 users; find the user through the list's own Search box. Searching the full
     // e-mail returns nothing (the search ignores text with "@", 19 Nov 2026), so the part before "@" is typed.
@@ -81,7 +82,7 @@ function plKit(page) {
       return { label, listed };
     },
     // Location lists follow the header venue, which resets after every reload (OBS-INV-12): put it back before using them.
-    keepSite: () => new SiteSelectorPage(page).keepSite(SITE),
+    keepSite: async () => (SITE === 'none' ? false : new SiteSelectorPage(page).keepSite(SITE)), // none: project without a site
     // Menu groups collapse after each navigation, so the parent is re-expanded when the child is hidden.
     async menu(name, group) {
       const nav = page.locator('nav');
@@ -159,7 +160,15 @@ function plKit(page) {
       await tb.nth(0).fill(spec); await tb.nth(1).fill(description); await tb.nth(2).fill(String(scheduleId)); await tb.nth(3).fill(number);
       await kit.pick('Choose Suppliers', supplier, m);
       await m.getByRole('button', { name: 'Choose Materials' }).click();
-      for (const mat of materials) await listbox().getByRole('option', { name: mat, exact: true }).click();
+      for (const mat of materials) {
+        // 2 Dec 2026: the materials list can open before its options load – reopen it once when the option is missing.
+        const opt = () => listbox().getByRole('option', { name: mat, exact: true });
+        if (!(await opt().first().waitFor({ timeout: 5000 }).then(() => true, () => false))) {
+          await page.keyboard.press('Escape').catch(() => null); await page.waitForTimeout(800);
+          await m.getByRole('button', { name: /^Choose Materials|, / }).first().click(); await page.waitForTimeout(1500);
+        }
+        await opt().first().click();
+      }
       await page.getByRole('heading', { name: 'Add Submittal' }).click();
       await m.getByRole('button', { name: 'Add', exact: true }).click();
     },
@@ -285,7 +294,13 @@ function plKit(page) {
       const location = listbox().getByRole('option').filter({ hasNotText: /^(All Locations|Choose Location)$/ }).first();
       const locationName = (await location.innerText()).trim();
       await location.click();
-      await d.getByRole('button', { name: 'Choose Item Name' }).click(); await listbox().getByRole('option', { name: material, exact: true }).first().click();
+      await d.getByRole('button', { name: 'Choose Item Name' }).click();
+      // The item can be named apart from its material (NeuralRays_Demo: material "White_Cement", item "White Cement"):
+      // the material's own name, else the item equal to it ignoring "_" / spaces / case, else the only item offered.
+      const items = (await listbox().getByRole('option').allInnerTexts()).map(t => t.trim()).filter(Boolean);
+      const norm = t => t.replace(/[_\s]+/g, '').toLowerCase();
+      const item = items.find(t => t === material) || items.find(t => norm(t) === norm(material)) || (items.length === 1 ? items[0] : material);
+      await listbox().getByRole('option', { name: item, exact: true }).first().click();
       await d.getByRole('spinbutton').first().fill(String(qty));
       await d.getByRole('button', { name: 'Add', exact: true }).click();
       await expect(page.getByRole('heading', { name: 'Add Delivery', exact: true })).toBeHidden({ timeout: 20000 });
@@ -296,7 +311,9 @@ function plKit(page) {
     async preShipping(row, tag) {
       await kit.deliveryAction(row, 'Pre-shipping info');
       const c = kit.dialog('Add Pre-Shipping Details', 'Confirm Checklist');
-      await c.getByRole('button', { name: 'Y/N', exact: true }).first().waitFor({ timeout: 20000 }); // questions load after the dialog opens
+      // Questions load after the dialog opens. A project may have none (NeuralRays_Demo, 2 Dec 2026: only "Supplier Comment").
+      await c.getByRole('button', { name: 'Y/N', exact: true }).first().or(c.getByText('Supplier Comment', { exact: true })).first().waitFor({ timeout: 20000 });
+      await page.waitForTimeout(1500);
       const inputs = c.locator('input:visible:not([type="checkbox"]):not([type="radio"]):not([type="hidden"])');
       const count = await inputs.count();
       for (let i = 0; i < count; i++) await inputs.nth(i).fill(`${tag} answer ${i + 1}`);
@@ -305,7 +322,11 @@ function plKit(page) {
       for (; (await yn.count()) > 0 && answered < 60; answered++) { await yn.first().click(); await page.getByRole('option', { name: 'YES', exact: true }).click(); }
       await c.locator('textarea:visible').first().fill(`${tag} supplier note`);
       await c.getByRole('button', { name: 'Confirm Checklist', exact: true }).click();
-      await toast('Shipping Details updated successfully!');
+      // The success toast can be missed (2 Dec 2026, a checklist without questions on NeuralRays_Demo): the dialog closing is
+      // accepted as the confirmation as well.
+      await toast('Shipping Details updated successfully!').catch(async () => {
+        await expect(page.getByRole('heading', { name: 'Add Pre-Shipping Details', exact: true }), 'checklist dialog closed').toBeHidden({ timeout: 10000 });
+      });
       return { comments: count, answered };
     },
     async approveChecklist(row, note) {
@@ -313,7 +334,10 @@ function plKit(page) {
       const a = kit.dialog('Approve Pre-Shipping Checklist', 'Approve');
       await a.locator('textarea').last().fill(note);
       await a.getByRole('button', { name: 'Approve', exact: true }).click();
-      await toast('Checklist Generated Successfully!');
+      // Toast can be missed on a checklist without questions (2 Dec 2026): the dialog closing also confirms it.
+      await toast('Checklist Generated Successfully!').catch(async () => {
+        await expect(page.getByRole('heading', { name: 'Approve Pre-Shipping Checklist', exact: true }), 'approve dialog closed').toBeHidden({ timeout: 10000 });
+      });
     },
     // "Receive" opens "Edit Delivery": the actual date is set and the delivery moves to "Received" with a new RCV number.
     async receive(row, date = new Date()) {

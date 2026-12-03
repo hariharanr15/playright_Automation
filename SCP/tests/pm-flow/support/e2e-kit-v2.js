@@ -12,6 +12,7 @@
 //   Date, Pass/Fail/NA, Numeric, Drop Down, Single/Multiple Photo, Document); the questions table has a Group select.
 // - FDI list: selects Material / Supplier / Status, rows with Self Assign / Assign / Fill Inspection Report / View.
 const fs = require('fs');
+const { waitForFdiRows } = require('./fdi-list');
 const path = require('path');
 const { expect } = require('@playwright/test');
 const { OVERLAY } = require('./pm-navigator');
@@ -510,9 +511,14 @@ function e2eKitV2(page, { kit, navigator, outDir, config, site }) {
       await expect(main.getByRole('combobox').first(), 'FDI filters').toBeVisible({ timeout: 30000 });
       // Since 24 Nov 2026 the list opens grouped by material category, which hides the Supplier and Status filters and
       // the inspection rows: untick the grouping (the filters are then Material, Supplier, Status in that order).
-      const group = main.getByRole('checkbox', { name: 'Group by material category' });
+      const group = main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i });
       if (await group.isChecked().catch(() => false)) { await group.uncheck(); await settle(2500); }
       await settle(1500);
+      // 2 Dec 2026: the list request can exceed the app's 10 s timeout ("No inspections found."): reopen until it loads.
+      await waitForFdiRows(page, async () => {
+        await page.reload({ waitUntil: 'domcontentloaded' }); await v2.keepSite('First Delivery Inspections list');
+        if (await group.isChecked().catch(() => false)) { await group.uncheck(); await settle(2500); }
+      });
     },
     async fdiFilter({ material, supplier, status }) {
       const f = main.getByRole('combobox');

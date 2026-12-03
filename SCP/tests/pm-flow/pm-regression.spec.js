@@ -622,9 +622,46 @@ test('Project Management – Regression (part 1: read-only and form-only)', asyn
     });
     skip('PM-REG-FDI-25a', 'First Delivery Inspection Config', 'Inspector list kept after navigating away', PART2);
     skip('PM-REG-FDI-42c', 'First Delivery Inspection Config', 'Empty Questions list', `${PART2} – an empty question set`);
+    // Dev team answer Q48 (2 Dec 2026): the organisation bank is GET /api/master_fdi_question/list_questions/?project_id=
+    // – no organisation parameter; the server takes the project's organisation. The router's default list
+    // /api/master_fdi_question/ has no organisation filter (dev team: "any signed-in user would see every
+    // organisation's questions" – not run by them), checked here with the Supplier account (not an admin).
     await sc('PM-REG-FDI-50', 'First Delivery Inspection Config', 'Question list requests are organization-scoped', async s => {
-      await s.step('First Delivery Inspection Config › question list request → carries the organisation and returns only its questions', async () => {
-        throw new Error('Question to the dev team (no-skip rule, 27 Nov 2026): which API endpoint returns the FDI question list, and which parameter scopes it to the organisation? The endpoint is not confirmed, so the check cannot run.');
+      const { sessionApi, signInOther } = require('./support/session-api');
+      const api = sessionApi(page);
+      const orgsOf = list => [...new Set((Array.isArray(list) ? list : []).map(q => q.organization))];
+      await s.step(`GET /api/master_fdi_question/list_questions/ for ${config.projectName} → 200; every question belongs to one organisation`, async () => {
+        data.fdi50Ref = await api.project();
+        const r = await api.get(`/api/master_fdi_question/list_questions/?project_id=${data.fdi50Ref}`);
+        expect(r.status).toBe(200);
+        data.fdi50Here = r.data; data.fdi50Org = orgsOf(r.data);
+        s.observe(`${r.data.length} question(s), organisation(s): ${data.fdi50Org.join(', ')}`);
+        expect(data.fdi50Org, 'one organisation').toHaveLength(1);
+      }, { critical: true });
+      await s.step('Same request for a project of another organisation → its own organisation, no question shared with the first list', async () => {
+        const mine = (await api.session()).projects;
+        const here = mine.find(p => p.ref === data.fdi50Ref) || {};
+        const orgName = p => (p.organization && (p.organization.name || p.organization)) || '';
+        const other = mine.find(p => orgName(p) && orgName(p) !== orgName(here) && /PRJSUPCHA/.test(p.ref));
+        if (!other) { s.observe('no Supply Chain project of another organisation in this session – not checked'); return; }
+        const r = await api.get(`/api/master_fdi_question/list_questions/?project_id=${other.ref}`);
+        expect(r.status).toBe(200);
+        const orgs = orgsOf(r.data); const ids = new Set(data.fdi50Here.map(q => q.question_id));
+        s.observe(`${other.name} (${orgName(other)}): ${r.data.length} question(s), organisation(s) ${orgs.join(', ')}`);
+        expect(orgs.every(o => !data.fdi50Org.includes(o)), 'other organisation only').toBe(true);
+        expect(r.data.filter(q => ids.has(q.question_id)), 'questions shared between organisations').toHaveLength(0);
+      });
+      const acct = config.accounts.supplier || {};
+      if (acct.username) await s.step('Negative (dev team): Supplier account (not an admin) › GET /api/master_fdi_question/ (router default list) → must not return questions of other organisations', async () => {
+        const other = await signInOther(page, config, acct, config.projectName);
+        try {
+          const r = await other.api.get('/api/master_fdi_question/');
+          const list = Array.isArray(r.data) ? r.data : (r.body && r.body.results) || [];
+          const orgs = orgsOf(list);
+          s.observe(`HTTP ${r.status}: ${list.length} question(s) from ${orgs.length} organisation(s)`);
+          if (r.status >= 400) return; // refused: no leak
+          expect(orgs.filter(o => !data.fdi50Org.includes(o)), 'organisations other than the user\'s own').toHaveLength(0);
+        } finally { await other.ctx.close().catch(() => null); }
       });
     });
 

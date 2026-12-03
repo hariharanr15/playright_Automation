@@ -326,7 +326,7 @@ test('Dev review gaps on NeuralRays_Demo', async ({ page, browserName }) => {
       });
       await s.step(`First Delivery Inspections › "Group by material category" › ${R.sub} → the run inspection is grouped under its category`, async () => {
         await go('/first-delivery-inspections');
-        const grp = main.getByRole('checkbox', { name: /Group by material category/i }).first();
+        const grp = main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i }).first();
         if (!(await grp.isChecked().catch(() => true))) { await grp.click(); await k.settle(2500); }
         const box = main.locator('input[type="search"]').first();
         await box.fill(R.sub).catch(() => null); await box.press('Enter').catch(() => null); await k.settle(4000);

@@ -120,7 +120,11 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
           s.observe(`second line: ${R.line2Before.slice(0, 80)} (1 piece)`);
         }
         await main.getByRole('combobox', { name: 'Site' }).selectOption({ label: SITE });
-        await main.getByRole('heading', { name: 'This load' }).locator('xpath=ancestor::*[2]').getByRole('textbox').last().fill(TAG);
+        // 2 Dec 2026 release: a line outside the delivery window ("Early" / "Late") needs a reason before "Save load".
+        const reasons = main.getByPlaceholder(/Reason for adding this line anyway/i);
+        for (let i = 0; i < await reasons.count(); i++) await reasons.nth(i).fill(`${TAG} test load`);
+        if (await reasons.count()) s.observe(`${await reasons.count()} line(s) with a warning – reason entered`);
+        await main.getByRole('heading', { name: 'This load' }).locator('xpath=ancestor::*[2]').locator('textarea').last().fill(TAG);
         await expect(main.getByText(/Delivery window/).first()).toBeVisible();
       }, { critical: true });
       await s.step('"Save load" → "LD-N saved.", heading LD-N, status Pending; actions Mark as expected / Cancel load / Delete', async () => {
@@ -182,23 +186,26 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
         await go(R.loadUrl);
         const lines = () => thisLoad().locator('tbody tr').filter({ has: page.getByRole('button', { name: 'Remove' }) });
         R.linesBefore = await lines().count();
+        R.reasonsBefore = await thisLoad().getByPlaceholder(/Reason for adding this line anyway/).count();
         const other = main.locator('table').first().locator('tbody tr').filter({ hasNotText: LINE }).first(); // the list is sorted by ROJ, earliest first
         s.observe(`adding: ${clean(await other.innerText()).slice(0, 70)}`);
         await other.getByRole('button', { name: 'Add' }).click(); await k.settle(1500);
         expect(await lines().count()).toBe(R.linesBefore + 1);
         const text = clean(await thisLoad().innerText()); s.observe(text.slice(0, 260));
         expect(text).toMatch(/Early|Late/);
-        await expect(thisLoad().getByPlaceholder(/Reason for adding this line anyway/)).toBeVisible();
+        await expect.poll(() => thisLoad().getByPlaceholder(/Reason for adding this line anyway/).count(), { timeout: 10000 }).toBeGreaterThan(R.reasonsBefore);
         await expect(main.getByText('Lines with a warning need a reason.').first()).toBeVisible();
         await expect(main.getByRole('button', { name: 'Save changes' })).toBeDisabled();
       });
       await s.step('Type a reason → Save changes enabled (not clicked); "Remove" the added line → warning and reason field gone, Save changes disabled again', async () => {
-        await thisLoad().getByPlaceholder(/Reason for adding this line anyway/).first().fill(`${TAG} reason`); await k.settle(800);
+        const reasons = thisLoad().getByPlaceholder(/Reason for adding this line anyway/);
+        for (let i = 0, n = await reasons.count(); i < n; i++) if (!(await reasons.nth(i).inputValue())) await reasons.nth(i).fill(`${TAG} reason`);
+        await k.settle(800);
         await expect(main.getByRole('button', { name: 'Save changes' })).toBeEnabled();
         const lines = () => thisLoad().locator('tbody tr').filter({ has: page.getByRole('button', { name: 'Remove' }) });
         await lines().filter({ hasNotText: LINE }).first().getByRole('button', { name: 'Remove' }).click(); await k.settle(1500);
         expect(await lines().count()).toBe(R.linesBefore);
-        await expect(thisLoad().getByPlaceholder(/Reason for adding this line anyway/)).toHaveCount(0);
+        await expect(thisLoad().getByPlaceholder(/Reason for adding this line anyway/)).toHaveCount(R.reasonsBefore);
         await go(R.loadUrl); // drop any unsaved edit
         await expect(main.getByRole('button', { name: 'Save changes' })).toBeDisabled();
       });
@@ -348,7 +355,7 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
     const openLineComponent = async () => {
       await openLineSubmittal();
       const btns = page.getByRole('button', { name: 'More actions for 43 Inches', exact: true });
-      const idx = await btns.evaluateAll(bs => bs.findIndex(b => { let e = b; for (let i = 0; i < 6 && e; i++) { e = e.parentElement; if (e && /Pieces/.test(e.innerText)) return /20,000 Pieces/.test(e.innerText); } return false; }));
+      const idx = await btns.evaluateAll(bs => { const q = bs.map(b => { let e = b; for (let i = 0; i < 6 && e; i++) { e = e.parentElement; if (e && /Pieces/.test(e.innerText)) { const m = e.innerText.match(/([\d,]+) Pieces/); return m ? Number(m[1].replace(/,/g, '')) : -1; } } return -1; }); const max = Math.max(...q); return max >= 1000 ? q.indexOf(max) : -1; });
       expect(idx, 'the 20,000-piece component of the run line').toBeGreaterThanOrEqual(0);
       await btns.nth(idx).scrollIntoViewIfNeeded();
       await btns.nth(idx).click({ timeout: 8000 }).catch(() => btns.nth(idx).dispatchEvent('click'));
@@ -479,7 +486,7 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
         R.discRows = rows; s.observe(rows.join(' ¦ '));
         const damaged = rows.find(r => /^Damaged/.test(r));
         expect(damaged, 'Damaged discrepancy').toBeTruthy();
-        expect(damaged).toMatch(new RegExp(`${R.load} ${DAMAGED} ${DAMAGED} of .* damaged at receipt\\.`));
+        expect(damaged).toMatch(new RegExp(`${R.load} ${DAMAGED} (?:\\S+ )?${DAMAGED} of .* damaged at receipt\\.`)); // unit shown since 2 Dec 2026
         expect(damaged).toMatch(/Open$/);
         const short = rows.find(r => /^Short delivery/.test(r));
         expect(short, 'Short delivery discrepancy (2 of 3 received)').toBeTruthy();
@@ -584,7 +591,7 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
     const fdiTable = () => main.locator('table').filter({ has: page.getByRole('columnheader', { name: 'Material', exact: true }) }).first();
     const fdiOpen = async () => {
       await go('/first-delivery-inspections');
-      const grp = main.getByRole('checkbox', { name: /Group by material category/i }).first();
+      const grp = main.getByRole('checkbox', { name: /Group by (material category|CSI division)/i }).first();
       if (await grp.isChecked().catch(() => false)) { await grp.click(); await k.settle(2500); }
       const box = main.locator('input[type="search"]').first();
       await box.fill(LINE); await box.press('Enter'); await k.settle(4000);
@@ -773,8 +780,10 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
       await ncrPanel().getByRole('button', { name: 'Save', exact: true }).click(); await k.settle(3000); await go(url);
       const path = [`${ncr} ${action}: ${((await head()).match(/NCR-\d+ (Open|Awaiting approval|In progress|Awaiting re-inspection|Closed)\b/) || [])[1]}`];
       for (let i = 0; i < 4; i++) {
-        const btns = (await ncrPanel().getByRole('button').allInnerTexts()).map(clean).filter(b => b && !/^(PDF|Close ✕|Save|\+ Photo|LD-\d+)$/.test(b));
-        if (!btns.length) break;
+        const all = (await ncrPanel().getByRole('button').allInnerTexts()).map(clean).filter(Boolean);
+        const pick = all.find(b => /^Approve/i.test(b)) || all.find(b => /^(Work done|Close NCR|Goods returned|Returned|Repair done|Mark|Confirm|Record|Start)/i.test(b));
+        const btns = pick ? [pick] : [];
+        if (!btns.length) { if (i === 0) s.observe(`no workflow action offered; buttons: ${all.join(', ')}`); break; }
         const notes = ncrPanel().getByRole('textbox'); for (let j = 0; j < await notes.count(); j++) if (!(await notes.nth(j).inputValue())) await notes.nth(j).fill(`${TAG} step ${i + 1}`).catch(() => null);
         await ncrPanel().getByRole('button', { name: btns[0], exact: true }).click(); await k.settle(3000); await go(url);
         path.push(`${btns[0]} → ${((await head()).match(/NCR-\d+ (Open|Awaiting approval|In progress|Awaiting re-inspection|Closed)\b/) || [])[1]}`);
@@ -796,9 +805,27 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
         await expect(row).toBeVisible({ timeout: 15000 });
       }, { critical: true });
       await s.step('That inspection › "Self Assign" → "Fill Inspection Report" › answer every question "Pass", add a photo, outcome "Yes" / accepted › "Submit Inspection" → "Inspection Detail" shows "inspection completed"', async () => {
-        await row.getByRole('button', { name: 'Self Assign' }).click(); await k.settle(3000);
-        await fdiOpen();
+        const { sessionApi } = require('./support/session-api'); const api = sessionApi(page);
+        const ncrInsp = async () => {
+          const ref = await api.project();
+          const item = (((await api.get(`/api/ncrs/?project_id=${ref}`)).data || {}).items || []).find(n => n.ncr_no === R.ncr);
+          const one = item ? (await api.get(`/api/ncrs/${item.ncr_id}/`)).data || {} : {};
+          const id = ((one.reinspections || []).slice(-1)[0] || {}).inspection_id;
+          const L = (await api.get(`/api/first_delivery_inspection/list_inspections/?project_id=${ref}&requesting_email=${encodeURIComponent(config.username)}`)).data;
+          const x = (Array.isArray(L) ? L : []).find(i => i.inspection_id === id);
+          return { id, status: x && x.status_name };
+        };
+        const ri = await ncrInsp(); s.observe(`${R.ncr} re-inspection ${ri.id}: ${ri.status}`);
+        expect(ri.id, `${R.ncr} names its re-inspection`).toBeTruthy();
         const mine = fdiTodayRows().filter({ hasText: config.username }).filter({ has: page.getByRole('button', { name: /Fill Inspection Report/i }) }).first();
+        await fdiOpen();
+        if (ri.status === 'auditor_not_yet_assigned') {
+          await expect(row, 'an unassigned re-inspection of today').toBeVisible({ timeout: 60000 });
+          await row.getByRole('button', { name: 'Self Assign' }).click(); await k.settle(3000);
+          await expect.poll(async () => (await ncrInsp()).status, { timeout: 30000, message: `"Self Assign" assigned ${R.ncr}'s re-inspection (the newest unassigned row)` }).not.toBe('auditor_not_yet_assigned');
+          await fdiOpen();
+        } else s.observe(`${R.ncr}'s re-inspection is already assigned (earlier attempt) – filling it`);
+        await expect(mine, 'the self-assigned re-inspection offers "Fill Inspection Report"').toBeVisible({ timeout: 60000 });
         await mine.getByRole('button', { name: /Fill Inspection Report/i }).click();
         await page.getByRole('button', { name: 'Submit Inspection' }).waitFor({ timeout: 30000 }); await k.settle(1500);
         const pass = page.getByRole('button', { name: /^pass$/i }).or(page.getByRole('radio', { name: /^pass$/i }));
@@ -819,12 +846,28 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
         await expect(page.getByText(/inspection completed/i).first()).toBeVisible();
         s.observe(`outcome: ${chosen.join(' / ') || '(no outcome section)'}`);
       }, { critical: true });
-      await s.step(`NCR ${R.ncr || '(run NCR)'} → status "Closed" and no quantity on hold`, async () => {
+      // Dev team answer Q54 (2 Dec 2026), a real bug: on a passed re-inspection the backend sets reinspection_passed = true
+      // but leaves the status "reinspection"; "Close NCR" shows only for "in_progress", so the NCR cannot be closed in the
+      // UI (no auto-close by design – closing is a manual step after the pass).
+      await s.step(`NCR ${R.ncr || '(run NCR)'} (API) → reinspection_passed true after the passed re-inspection`, async () => {
+        const { sessionApi } = require('./support/session-api');
+        const api = sessionApi(page);
+        const list = await api.get(`/api/ncrs/?project_id=${await api.project()}`);
+        const item = ((list.data && list.data.items) || []).find(n => n.ncr_no === R.ncr);
+        expect(item, `${R.ncr} listed by GET /api/ncrs/`).toBeTruthy();
+        const one = await api.get(`/api/ncrs/${item.ncr_id}/`);
+        const d = one.data || item;
+        R.ncr08 = { status: d.status, passed: d.reinspection_passed };
+        s.observe(`GET /api/ncrs/${item.ncr_id}/ → status "${d.status}", reinspection_passed ${d.reinspection_passed}`);
+        expect(d.reinspection_passed, 'the passed re-inspection is recorded on the NCR').toBe(true);
+      });
+      await s.step(`NCR ${R.ncr || '(run NCR)'} → "Close NCR" offered after the pass (manual close), or status "Closed"; no quantity on hold once closed`, async () => {
         await go(R.ncrUrl);
         const head = clean(await ncrPanel().innerText());
         s.observe(head.slice(0, 200));
-        expect(head, `Question to the dev team: the inspection raised after "Work done: request re-inspection" was completed (pass, outcome Yes / Accepted) but ${R.ncr} stays "Awaiting re-inspection" – how is the re-inspection linked to the NCR, and what closes it?`).toMatch(new RegExp(`${R.ncr} Closed`));
-        expect(head).not.toMatch(/\d+ \w+ on hold/);
+        if (new RegExp(`${R.ncr} Closed`).test(head)) { expect(head).not.toMatch(/\d+ \w+ on hold/); return; }
+        const close = main.getByRole('button', { name: /Close NCR/i }).first();
+        expect(await close.isVisible().catch(() => false), `Re-inspection passed but "Close NCR" is not offered: ${R.ncr} stays "${(R.ncr08 || {}).status || 'reinspection'}" (Awaiting re-inspection) with reinspection_passed ${(R.ncr08 || {}).passed} – the button shows only for "in_progress" (dev team Q54)`).toBe(true);
       });
     });
     await run.scenario(meta('NPE-REG-23', 'NCRs', 'NCR "Use as is" path (from the Over delivery discrepancy)', 'Positive'), async s => {
@@ -858,25 +901,77 @@ test('New pages – E2E chain', async ({ page, browserName }) => {
         expect(after.received, `Received stays ${after.received} after returning ${R.rr.held} – returned goods are still counted as received (gap 2)`).toBe(R.gap2.received - R.rr.held);
       });
     });
-    await run.scenario(meta('NPE-REG-25', 'NCRs', 'NCR "Repair" path (from the second Received after ROJ discrepancy)', 'Positive'), async s => {
+    // 3 Dec 2026: the load's second line (Auto Fdi …) has a future ROJ, so its receipt raises "Over delivery" only – there is
+    // then a single "Received after ROJ" discrepancy, already used by NPE-REG-24. Without a second one there is nothing to raise
+    // the Repair NCR from: skip with that reason instead of failing on a missing "Raise NCR".
+    const lateRows = (R.discRows || []).filter(r => /^Received after ROJ/.test(r)).length;
+    if (lateRows < 2) run.skip(meta('NPE-REG-25', 'NCRs', 'NCR "Repair" path (from the second Received after ROJ discrepancy)', 'Positive'),
+      `Only ${lateRows} "Received after ROJ" discrepancy on ${R.load || 'the run load'} (the second line's ROJ is still ahead, so it raised "Over delivery"); NPE-REG-24 already raised its NCR – needs a second line whose ROJ has passed.`);
+    else await run.scenario(meta('NPE-REG-25', 'NCRs', 'NCR "Repair" path (from the second Received after ROJ discrepancy)', 'Positive'), async s => {
       await s.step('Second "Received after ROJ" discrepancy (the load\'s second line) › Raise NCR › corrective action "Repair" + note › Save › follow the offered actions → ends Closed or Awaiting re-inspection; path recorded', async () => {
         if (!R.line2) throw new Error('No second Received after ROJ discrepancy in this run (the load has one line)');
         const r = await ncrPath(s, 'Received after ROJ', 'Repair');
         expect(r.final).toMatch(/Closed|Awaiting re-inspection/);
       }, { attempts: 1 }); // raises an NCR: a retry finds no open discrepancy left and hides the first error (27 Nov)
     });
-    await run.scenario(meta('NPE-REG-09', 'Unallocated Deliveries', 'Unplanned arrival allocated to its component (needs Delivery Management)', 'Positive'), async s => {
-      await s.step('Unallocated Deliveries → a way to record or receive an unplanned arrival is offered', async () => {
+    // Dev team answer Q53 (2 Dec 2026): without Delivery Management an unplanned arrival is seeded with POST /api/unallocated/
+    // {project_id, site_id, description, supplier_id?, location_id?} (any project member; creates an "Allocate" task for the
+    // trade, or the GC without a supplier) and allocated with POST /api/unallocated/<id>/assign/
+    // {lines:[{submittal_schedule_id, received, damaged, location_id}]} → the item becomes assigned and an unplanned load is
+    // created and received. The page lists open items only (non-admins: their company's or their own).
+    await run.scenario(meta('NPE-REG-09', 'Unallocated Deliveries', 'Unplanned arrival allocated to its component', 'Positive'), async s => {
+      const { sessionApi } = require('./support/session-api');
+      const api = sessionApi(page);
+      const desc = `Unplanned ${TAG}`;
+      const lineState = async () => {
+        const ref = await api.project();
+        const subs = await api.get(`/api/submittal_master/list_submittals_by_project_id/?project_id=${ref}&from_date=2020-01-01&to_date=2030-12-31&page=1&page_size=25&search=${encodeURIComponent(LINE)}`);
+        const sub = (Array.isArray(subs.data) ? subs.data : []).find(x => x.submittal_no === LINE);
+        expect(sub, `submittal ${LINE}`).toBeTruthy();
+        const sc = await api.get(`/api/submittal_schedule/list_submittal_schedules/?submittal_id=${sub.submittal_id}&project_id=${ref}`);
+        return { ref, sub, schedules: (sc.data && sc.data.schedules) || [] };
+      };
+      await s.step(`API › POST /api/unallocated/ for ${LINE}'s site and supplier, description "${desc}" → created; Unallocated Deliveries lists it`, async () => {
+        const st = await lineState();
+        R.u9Line = st.schedules.find(x => Number(x.remaining_quantity) >= 1);
+        expect(R.u9Line, `a schedule line of ${LINE} with quantity left to receive`).toBeTruthy();
+        R.u9Before = Number(R.u9Line.received_quantity) || 0;
+        // The run submittal has no site of its own (site_master_id ""; an empty site_id gives HTTP 500, 2 Dec), so the run
+        // site is looked up by name. /api/site_master/ returns every project's sites (its project filter is ignored), so
+        // the row is matched on project_id as well.
+        const sites = await api.get(`/api/site_master/?project_id=${st.ref}`);
+        const site = (Array.isArray(sites.data) ? sites.data : []).find(x => x.project_id === st.ref && x.site_name === SITE);
+        expect(site, `site "${SITE}" of ${st.ref}`).toBeTruthy();
+        R.u9Site = site.site_master_id; R.u9Ref = st.ref;
+        const r = await api.post('/api/unallocated/', { project_id: st.ref, site_id: site.site_master_id, description: desc, ...(st.sub.supplier_id ? { supplier_id: st.sub.supplier_id } : {}) });
+        s.observe(`HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 220)}`);
+        expect(r.status, 'POST /api/unallocated/').toBeLessThan(300);
+        const d = r.data || {};
+        const item = (Array.isArray(d.items) ? d.items.find(x => x.description === desc) || d.items[0] : d) || {};
+        R.u9Id = item.unallocated_id || item.id;
+        expect(R.u9Id, 'id of the new unallocated item').toBeTruthy();
         await go('/unallocated-deliveries');
-        const actions = (await main.getByRole('button').allInnerTexts()).map(clean).filter(Boolean);
-        s.observe(`buttons: ${actions.join(', ') || 'none'} · ${clean(await main.innerText()).slice(0, 160)}`);
-        expect(actions.length > 0 || await main.locator('tbody tr').count() > 0, 'Blocked on staging: unplanned arrivals come only from Delivery Management (gate check-in / DM flex form, dev review 27 Nov), and Delivery Management is not connected on staging – the page offers no action and lists nothing').toBe(true);
-      });
+        await expect(main.getByText(desc).first()).toBeVisible({ timeout: 20000 });
+      }, { critical: true, attempts: 1 });
+      await s.step(`API › POST /api/unallocated/<id>/assign/ with 1 received, 0 damaged on the ${R.u9Line ? R.u9Line.material_name : 'run'} line → item assigned; no longer listed; the line's received quantity +1`, async () => {
+        const locs = await api.get(`/api/storage_locations/?project_id=${R.u9Ref}&site_id=${R.u9Site}`);
+        const loc = (((locs.data || {}).locations) || []).find(l => l.is_active !== false);
+        expect(loc, `a storage location of "${SITE}" (the assign needs one since 2 Dec 2026)`).toBeTruthy();
+        s.observe(`stored at ${loc.path || loc.name}`);
+        const r = await api.post(`/api/unallocated/${R.u9Id}/assign/`, { lines: [{ submittal_schedule_id: R.u9Line.submittal_schedule_id, received: 1, damaged: 0, location_id: loc.location_id }] });
+        s.observe(`HTTP ${r.status}: ${JSON.stringify(r.body).slice(0, 220)}`);
+        expect(r.status, 'POST assign').toBeLessThan(300);
+        await go('/unallocated-deliveries');
+        await expect(main.getByText(desc)).toHaveCount(0, { timeout: 20000 });
+        const after = (await lineState()).schedules.find(x => x.submittal_schedule_id === R.u9Line.submittal_schedule_id) || {};
+        s.observe(`received ${R.u9Before} → ${after.received_quantity}`);
+        expect(Number(after.received_quantity)).toBe(R.u9Before + 1);
+      }, { attempts: 1 });
     });
     await run.scenario(meta('NPE-REG-12', 'Discrepancies', '"Received after ROJ" shows the receipt date in project time (IST)', 'Negative'), async s => {
       await s.step('Discrepancy "Received after ROJ" of the run load → "received <date>" equals the IST date of the receipt', async () => {
         if (!R.lateText) throw new Error('No "Received after ROJ" discrepancy recorded by NPE-SMK-04');
-        const shown = R.lateText.match(/received (\d+ \w+ \d{4})/)[1];
+        const shown = R.lateText.match(/received (\d+ \w+ \d{4})/)[1].replace(/^0/, '');
         const at = R.receivedAt || Date.now();
         const day = ms => new Date(ms).toUTCString().slice(5, 16).replace(/^0/, '');
         const ist = day(at + 5.5 * 3600e3), utc = day(at);

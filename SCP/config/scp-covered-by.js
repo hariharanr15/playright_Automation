@@ -28,6 +28,9 @@ const COVERED_BY = [
   // BUGS-508 (1 Dec 2026): a fully failed material upload (UPL-MM-04, every row rejected, no decision step) is shown in
   // Bulk Upload Status as "Failed" with a failure report and no success report (PM-REG-BUS-09) – the T508-17 check.
   { suite: 'tickets', id: 'T508-17', by: [{ suite: 'regression2', id: 'UPL-MM-04' }, { suite: 'regression2', id: 'PM-REG-BUS-09' }] },
+  // Heavy-data issue (user, 2 Dec 2026): NRVC_Hall's Inventory tab does not load ("Couldn't load inventory."), so the
+  // "received quantity reaches Inventory" check runs on NeuralRays_Demo as INV-REG-01 (GRN → on hand rises).
+  { suite: 'pl-regression3', id: 'PL-REG-INT-03', by: [{ suite: 'inv-tab', id: 'INV-REG-01' }] },
   // Moved to part 2 on 22 Nov 2026; older part 1 results still list it as Skipped.
   { suite: 'regression', id: 'PM-REG-SYS-11', by: [{ suite: 'regression2', id: 'PM-REG-SYS-11' }] },
   // Same case executed in PM regression part 2 with the data that part creates.

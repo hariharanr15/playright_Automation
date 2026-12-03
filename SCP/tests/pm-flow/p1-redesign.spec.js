@@ -74,7 +74,8 @@ test('P1 redesign – regression', async ({ page, browserName }) => {
         const [cat, m] = counts.sort((a, b) => b[1] - a[1])[0];
         await chip(cat).click(); await k.settle(2000);
         const p = await pager(); const rows = await urgentRows();
-        const untagged = rows.filter(r => !r.includes(cat));
+        const others = CATS.filter(c => c !== cat && c !== 'Alerts');
+        const untagged = cat === 'Alerts' ? rows.filter(r => others.some(o => r.includes(o))) : rows.filter(r => !r.includes(cat));
         s.observe(`${cat} ${m}: pager ${JSON.stringify(p)}, ${rows.length} row(s), ${untagged.length} without the tag`);
         expect(p.of).toBe(m);
         expect(rows.length).toBeGreaterThan(0);

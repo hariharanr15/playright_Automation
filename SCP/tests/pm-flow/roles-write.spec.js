@@ -111,16 +111,23 @@ test('Role-based access – admin changes', async ({ page, browserName }) => {
         });
       });
       await run.scenario(meta('PM-REG-ROLE-06', 'A role change applies to a signed-in user'), async s => {
-        await s.step(`Supplier account (${maskEmail(SUP.email)}): sign in; record its Project Role; put it on "${TEST_ROLE}" in NRVC_Hall › PROJECT USERS; sign in again → its session shows "${TEST_ROLE}"`, async () => {
+        // 2 Dec 2026: the Supplier role has no Project Management tab access, yet the Supplier sees the menu (SCP-DEF-103).
+        // While that defect is present the before/after comparison cannot be made, so it is detected FIRST – before any
+        // role change – and the case then changes nothing (twice on 2 Dec the role restore after a change did not hold).
+        let defect = false;
+        await s.step(`Supplier account (${maskEmail(SUP.email)}): sign in; record its Project Role; its own role has no Project Management tab access → no "Project Management" menu`, async () => {
           await supplierSignIn(); st.original = await sessionRole();
           s.observe(`original role: ${st.original}`);
           expect(st.original).toBe('Supplier');
+          if (await pmMenu()) { defect = true; throw new Error('Project Management menu shown although the role has no Project Management tab access (SCP-DEF-103) – Supplier role, before any change'); }
+        }, { critical: true, attempts: 1 });
+        if (defect) return;
+        await s.step(`Put the Supplier on "${TEST_ROLE}" in NRVC_Hall › PROJECT USERS; sign in again → its session shows "${TEST_ROLE}"`, async () => {
           st.assigned = true;
           await setProjectRole(TEST_ROLE);
           await supplierSignIn();
           expect(await sessionRole()).toBe(TEST_ROLE);
-          expect(await pmMenu(), 'no Project Management menu before the change').toBe(false);
-        }, { critical: true });
+        }, { critical: true, attempts: 1 }); // a retry would read the changed role as the original
         await s.step('While the Supplier is signed in: give the test role Project Management tab access, Save → after a reload the Supplier sees "Project Management"', async () => {
           const wanted = new Set(st.baseline); for (const p of PM_TAB) wanted.add(p);
           await setPermissions(TEST_ROLE, wanted);
@@ -135,8 +142,89 @@ test('Role-based access – admin changes', async ({ page, browserName }) => {
           expect(shown).toBe(false);
         });
       });
+      // PM-REG-ROLE-13 (user, 2 Dec 2026): a user is created for a project from Voyage Control Admin › the project ›
+      // users › "Invite User" (the second way, User Management › Invite as Project Admin, is covered by the UM cases).
+      // ONE reusable test user: invited once with role Subcontractor, later runs only check it. Signing in needs the
+      // invite accepted by hand (YOPmail check), so that part runs only once the user is ACTIVE.
+      await run.scenario(meta('PM-REG-ROLE-13', 'Org Admin creates a user for a project in the admin portal'), async s => {
+        const EMAIL = (process.env.SCP_ROLE13_EMAIL || 'pm.role13@yopmail.com').toLowerCase();
+        // The project users list has no search (2 Dec 2026): ~200 users over ~21 pages, invited ones (status INVITED) on
+        // later pages. Walk every page with "Next page" until its aria-disabled is "true".
+        const scan = async () => {
+          for (let i = 0; i < 60; i++) {
+            const r = st.adm.locator('tbody tr').filter({ hasText: EMAIL }); // string hasText: case-insensitive substring
+            if (await r.count()) return r.first();
+            const next = st.adm.getByRole('button', { name: 'Next page', exact: true }).last();
+            if (!(await next.count()) || (await next.getAttribute('aria-disabled')) === 'true') return null;
+            const before = await st.adm.locator('tbody tr').first().innerText().catch(() => '');
+            await next.scrollIntoViewIfNeeded().catch(() => null); await next.click(); await settleA(1500);
+            if ((await st.adm.locator('tbody tr').first().innerText().catch(() => '')) === before) return null;
+          }
+          return null;
+        };
+        // A new invite can take a moment to be listed: up to 3 passes over the pages.
+        const findRow = async (passes = 1) => {
+          for (let p = 0; p < passes; p++) {
+            if (p) { await st.adm.waitForTimeout(5000); await projectUsers(); }
+            const row = await scan(); if (row) return row;
+          }
+          return null;
+        };
+        const read = async row => {
+          const heads = (await st.adm.getByRole('columnheader').allInnerTexts()).map(t => t.replace(/[↕\s]+$/g, '').trim());
+          // The role cell holds a select plus a zero-width space ("Subcontractor\n​"): normalise the text.
+          const cells = (await row.getByRole('cell').allInnerTexts()).map(t => t.replace(/[​\s]+/g, ' ').trim());
+          return { status: cells[heads.indexOf('Status')], role: cells[heads.indexOf('Project Role')], org: cells[heads.indexOf('Organization')] };
+        };
+        let row = null;
+        await s.step(`Voyage Control Admin › Projects › ${config.projectName} › users → the reusable test user ${maskEmail(EMAIL)} is listed (or not yet)`, async () => {
+          await projectUsers(); row = await findRow();
+          s.observe(row ? `listed: ${JSON.stringify(await read(row))}` : 'not listed yet – invited now');
+        });
+        if (!row) await s.step(`"Invite User": Email ${maskEmail(EMAIL)}, Organization, Role "Subcontractor", "Send Invite" → listed with Project Role Subcontractor`, async () => {
+          await projectUsers();
+          await st.adm.getByRole('button', { name: 'Invite User', exact: true }).click(); await settleA(1500);
+          const form = st.adm.getByText('Invite User', { exact: true }).last().locator('xpath=ancestor::div[.//button[normalize-space()="Send Invite"]][1]');
+          await form.getByText('Email', { exact: true }).first().locator('xpath=following::input[1]').fill(EMAIL);
+          // Seen 2 Dec 2026: every Organization option is disabled, and role names can carry an untranslated
+          // "Translation." prefix (e.g. "Translation.Subcontractor"). Only enabled options are picked.
+          const pick = async (label, wanted) => {
+            await form.getByText(label, { exact: true }).first().locator('xpath=following::*[@role="combobox" or self::select][1]').click(); await st.adm.waitForTimeout(1200);
+            const enabled = st.adm.locator('[role=option]:not([aria-disabled="true"])');
+            const names = (await enabled.allInnerTexts()).map(t => t.trim()).filter(Boolean);
+            const name = names.find(n => wanted.test(n));
+            if (!name) { await st.adm.keyboard.press('Escape'); await st.adm.waitForTimeout(500); return null; }
+            await enabled.filter({ hasText: name }).first().click(); await st.adm.waitForTimeout(800);
+            return name;
+          };
+          const org = await pick('Organization', /^Voyage Control$/);
+          const role = await pick('Role', /^(Translation\.)?Subcontractor$/);
+          s.observe(`organization ${org || '(none – every option is disabled)'}, role ${role}`);
+          expect(role, 'Subcontractor role offered').toMatch(/Subcontractor$/);
+          await form.getByRole('button', { name: 'Send Invite', exact: true }).click(); await settleA(4000);
+          s.observe((await st.adm.getByRole('status').allInnerTexts().catch(() => [])).join(' | ') || '(no message)');
+          await projectUsers(); row = await findRow(3);
+          expect(row, `${maskEmail(EMAIL)} listed after the invite`).toBeTruthy();
+        }, { critical: true, attempts: 1 }); // a retry would send a second invite
+        await s.step("The test user's row → Project Role \"Subcontractor\"; status recorded (ACTIVE once the invite was accepted by hand)", async () => {
+          if (!row) { await projectUsers(); row = await findRow(3); }
+          expect(row, 'test user listed').toBeTruthy();
+          const v = await read(row); s.observe(JSON.stringify(v));
+          expect(v.role).toMatch(/Subcontractor$/);
+        });
+      });
       await run.scenario(meta('PM-REG-ROLE-22', 'Org Admin creates a project in the admin portal'), async s => {
-        await s.step(`Voyage Control Admin › "New Project": Project Name "${RUN}", first Region, address, Project Owner = the admin account, "Create Project" → listed under Projects`, async () => {
+        // User 2 Dec 2026: create ONE test project and reuse it – a later run only checks the existing "SCP Auto Test …"
+        // project (listed, organisation Voyage Control) and creates nothing.
+        let project = RUN;
+        await s.step('Voyage Control Admin › Projects › search "SCP Auto Test" → the reusable test project is listed (or none yet)', async () => {
+          await nav('Projects');
+          const box = st.adm.getByRole('textbox').first(); await box.fill('SCP Auto Test'); await box.press('Enter'); await settleA();
+          const existing = st.adm.getByRole('row').filter({ hasText: /SCP Auto Test \d{10}/ }).first();
+          if (await existing.isVisible().catch(() => false)) project = (await existing.innerText()).match(/SCP Auto Test \d{10}/)[0];
+          s.observe(project === RUN ? 'none yet – one is created now' : `reusing "${project}"`);
+        });
+        if (project === RUN) await s.step(`Voyage Control Admin › "New Project": Project Name "${RUN}", first Region, address, Project Owner = the admin account, "Create Project" → listed under Projects`, async () => {
           await nav('New Project'); await settleA(1500);
           // Fields by their name attribute (siteName / siteAddress / email). Escape closes the whole New Project dialog (23 Nov 2026), so it is never pressed.
           const form = st.adm.locator('input[name=siteName]').locator('xpath=ancestor::div[.//button[normalize-space()="Create Project"]][1]');
@@ -151,10 +239,20 @@ test('Role-based access – admin changes', async ({ page, browserName }) => {
           await form.locator('input[name=email]').press('Tab'); await st.adm.waitForTimeout(800);
           await form.getByRole('button', { name: 'Create Project', exact: true }).last().click(); await settleA(4000);
           s.observe((await st.adm.getByRole('status').allInnerTexts().catch(() => [])).join(' | ') || '(no message)');
-          await nav('Projects');
-          const box = st.adm.getByRole('textbox').first(); await box.fill(RUN); await box.press('Enter'); await settleA();
-          await expect(st.adm.getByRole('row').filter({ hasText: RUN }).first(), `"${RUN}" listed`).toBeVisible({ timeout: 20000 });
         }, { attempts: 1 }); // a retry would create a second project
+        await s.step('Projects › search the test project → listed with "Project Organization" = Voyage Control', async () => {
+          await nav('Projects');
+          const box = st.adm.getByRole('textbox').first(); await box.fill(project); await box.press('Enter'); await settleA();
+          const row = st.adm.getByRole('row').filter({ hasText: project }).first();
+          await expect(row, `"${project}" listed`).toBeVisible({ timeout: 20000 });
+          // User 2 Dec 2026: projects are always created in the "Voyage Control" organisation (the form has no organisation
+          // field); the Projects table shows it in "Project Organization".
+          const heads = (await st.adm.getByRole('columnheader').allInnerTexts()).map(t => t.replace(/[↕\s]+$/g, '').trim());
+          const cells = (await row.getByRole('cell').allInnerTexts()).map(t => t.trim());
+          const org = cells[heads.indexOf('Project Organization')];
+          s.observe(`${project}: Project Organization "${org}"`);
+          expect(org, 'Project Organization').toBe('Voyage Control');
+        });
       });
     } finally {
       await run.scenario({ ...meta('ROLEW-RESTORE', 'Restore the test role and the Supplier account', 'Setup'), always: true }, async s => {
@@ -173,8 +271,14 @@ test('Role-based access – admin changes', async ({ page, browserName }) => {
           // A failed earlier step (e.g. the New Project form) can leave a dialog open: start from a fresh portal page.
           await st.adm.reload({ waitUntil: 'domcontentloaded' }).catch(() => null); await settleA();
           await setProjectRole(st.original && st.original !== TEST_ROLE ? st.original : 'Supplier');
-          await supplierSignIn();
-          now = await sessionRole(); s.observe(`role now: ${now}`);
+          // 2 Dec 2026: the change can take a moment to reach a new session – check up to 3 times (re-applying once).
+          for (let i = 0; i < 3; i++) {
+            await supplierSignIn(); now = await sessionRole();
+            if (now === 'Supplier') break;
+            await st.adm.waitForTimeout(5000);
+            if (i === 1) { await st.adm.reload({ waitUntil: 'domcontentloaded' }).catch(() => null); await settleA(); await setProjectRole('Supplier'); }
+          }
+          s.observe(`role now: ${now}`);
           expect(now).toBe('Supplier');
         }, { critical: true });
       });

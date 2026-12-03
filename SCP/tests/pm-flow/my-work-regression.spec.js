@@ -34,7 +34,11 @@ test('My Work – regression', async ({ page, browserName }) => {
     // The section list = the last table of the page (the glance table, when expanded, comes first).
     const list = () => main.locator('table').last();
     const rowsOf = () => list().locator('tbody tr');
-    const CARD = { Tasks: /^Tasks \d/, Submittals: /^Submittals \d/, Materials: /^Materials \d/, Loads: /^Loads$/, 'Discrepancies & NCRs': /^Discrepancies & NCRs$/, 'Pre-shipping checklists': /^Pre-shipping checklists/ };
+    // Column by its header (2 Dec 2026 release added a Type column and a leading cell): 0-based td index of "DUE", "TYPE", ….
+    const colIdx = async name => { const hs = (await list().locator('thead tr').last().locator('th, td').allInnerTexts()).map(t => clean(t).toUpperCase().replace(/[^A-Z ]/g, '').trim()); const i = hs.indexOf(name); expect(i, `column ${name} in ${hs.join(',')}`).toBeGreaterThan(-1); return i; };
+    const colTexts = async name => { const i = await colIdx(name); return (await rowsOf().evaluateAll((rs, i) => rs.map(r => (r.cells[i] ? r.cells[i].innerText : '')), i)).map(clean); };
+    // 2 Dec 2026 release: the section tabs carry their count ("Loads 2", "Discrepancies & NCRs 43").
+    const CARD = { Tasks: /^Tasks \d/, Submittals: /^Submittals \d/, Materials: /^Materials \d/, Loads: /^Loads\b/, 'Discrepancies & NCRs': /^Discrepancies & NCRs\b/, 'Pre-shipping checklists': /^Pre-shipping checklists/ };
     const card = name => main.getByRole('button', { name: CARD[name] }).first();
     const section = async name => { await open(); await card(name).click(); await k.settle(4000); };
     const project = () => main.getByRole('combobox', { name: 'Project' });
@@ -125,10 +129,10 @@ test('My Work – regression', async ({ page, browserName }) => {
         s.observe(`${texts.length} rows for "Iphone"`);
         for (const t of texts.slice(0, 20)) expect(t.toLowerCase()).toContain('iphone');
         await main.getByRole('searchbox', { name: 'Search tasks' }).fill(''); await k.settle(1500);
-        const firstDue = clean(await rowsOf().first().locator('td').nth(4).innerText());
+        const firstDue = (await colTexts('DUE'))[0];
         const iso = firstDue.split('/').reverse().join('-');
         await main.getByRole('textbox', { name: 'Due from' }).fill(iso); await main.getByRole('textbox', { name: 'Due to' }).fill(iso); await k.settle(2500);
-        const dues = (await list().locator('tbody tr td:nth-child(5)').allInnerTexts()).map(clean);
+        const dues = await colTexts('DUE');
         s.observe(`due ${firstDue}: ${dues.length} rows`);
         expect(dues.length).toBeGreaterThan(0);
         for (const v of dues) expect(v).toBe(firstDue);
@@ -145,7 +149,7 @@ test('My Work – regression', async ({ page, browserName }) => {
         expect(labels.length).toBeGreaterThan(0);
         const pick = labels.find(l => /Record the PO|Confirm lead time/i.test(l)) || labels[0];
         await opts.filter({ hasText: pick }).first().click(); await page.keyboard.press('Escape'); await k.settle(2500);
-        const types = [...new Set((await list().locator('tbody tr td:nth-child(3)').allInnerTexts()).map(clean))];
+        const types = [...new Set(await colTexts('TYPE'))];
         s.observe(`chosen "${pick}" → types shown ${types.join(', ')}`);
         expect(types.length).toBe(1);
       });

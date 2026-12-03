@@ -37,7 +37,9 @@ function credentialsFor(env = process.env) {
   const accounts = {
     admin: { username: env.SCP_ADMIN_USERNAME || username, password: env.SCP_ADMIN_PASSWORD || password },
     subcontractor: { username: env.SCP_SUBCONTRACTOR_USERNAME || '', password: env.SCP_SUBCONTRACTOR_PASSWORD || '' },
-    supplier: { username: env.SCP_SUPPLIER_USERNAME || '', password: env.SCP_SUPPLIER_PASSWORD || '' }
+    supplier: { username: env.SCP_SUPPLIER_USERNAME || '', password: env.SCP_SUPPLIER_PASSWORD || '' },
+    // Project Admin without platform-admin rights (user, 2 Dec 2026) – PM-REG-ROLE-23.
+    projectAdminOnly: { username: env.SCP_PA_ONLY_USERNAME || '', password: env.SCP_PA_ONLY_PASSWORD || '' }
   };
   const selected = accounts[defaultRole]?.username ? accounts[defaultRole] : { username, password };
   return { username: selected.username, password: selected.password, defaultRole, accounts };
