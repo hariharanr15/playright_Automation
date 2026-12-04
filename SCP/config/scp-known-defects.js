@@ -1,15 +1,15 @@
-// Application defects the regression detects and the team has accepted as known (decision of 28 Oct 2026).
+// Application defects the regression detects and that are registered as known.
 // A scenario is reported as "Known Defect" only when it fails with the signature below; any other failure stays Failed.
 // When a registered scenario passes, the report flags the entry so it can be removed once the fix is confirmed.
 // title: scenario title (string = contains, RegExp = match). signature: text of the failure the defect produces.
 // statuses: native statuses the defect may surface as (default Failed). modules: optional filter on the registry module
-// names in config/scp-module-registry.js. reportNotReproduced: false for a defect that is not tied to specific scenarios.
+// names (see config/report-modules.js). reportNotReproduced: false for a defect that is not tied to specific scenarios.
 const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-001', recordedOn: '2026-10-27', modules: ['Project Management'],
     title: 'Bulk Upload Status exact uploader, file names and success/failure outcomes',
     signature: /Application defect: \d+ upload record\(s\) have no status/,
-    // 30 Oct 2026: a partial success (both success and failure file) has no status by design; only fully failed uploads are the defect.
-    // The test still counts partial successes; narrow its filter when automation changes are approved.
+    // A partial success (both success and failure file) has no status by design; only fully failed uploads are the defect.
+    // The test still counts partial successes.
     summary: 'Bulk Upload Status shows no status for fully failed uploads (failure file only); they must show "Failed". NRVC_Hall: 4 Materials uploads on 26/10/2026 (material_bulk_upload_template (1).xlsx). Partial successes without a status are expected (agreed 27 Oct, scope narrowed 30 Oct 2026).' },
   { id: 'SCP-DEF-002', recordedOn: '2026-10-25', modules: ['Inventory Management'],
     title: 'Inventory date: selected activity date remains visible before submission',
@@ -61,10 +61,10 @@ const KNOWN_DEFECTS = [
     summary: 'Subcontractor Issues: Search by an existing subcontractor name returns no rows, and the Subcontractor column header does not sort the records.' },
   { id: 'SCP-DEF-014', recordedOn: '2026-10-28', modules: ['Analytics'],
     title: 'Subcontractor Issues: exported report retains every record and all seven associated values',
-    // 18 Nov 2026: root cause confirmed – the menu item's onClick is an empty handler (()=>{}); no export API is integrated.
+    // Root cause: the menu item's onClick is an empty handler (()=>{}); no export API is integrated.
     signature: /waitForEvent: Timeout \d+ms exceeded while waiting for event "download"|Export › "Download Template" sent no request and produced no file/,
     summary: 'Subcontractor Issues Export offers only "Download Template", which sends no request and produces no file (empty click handler, no export API).' },
-  // BUGS-325 Enterprise View reconciliation (docs/ENTERPRISE_REQUIREMENTS_BUGS-325.md), observed 28 Oct 2026 on staging.
+  // BUGS-325 Enterprise View reconciliation, observed on staging.
   { id: 'SCP-DEF-015', recordedOn: '2026-10-28', modules: ['Enterprise'],
     title: /Enterprise View BUGS-325: Projects in Scope, Open Submittals, status chart and Spend from source records|Enterprise View: independent Procurement open-submittal reconciliation|Enterprise cumulative: all accessible projects reconcile/,
     // The two older reconciliation tests report the same LLE - Test gap (29 Oct: Enterprise 76 = 42 NRVC_Hall + 34 LLE - Test; Procurement 42).
@@ -73,7 +73,7 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-016', recordedOn: '2026-10-28', modules: ['Enterprise'],
     title: 'Enterprise View BUGS-325: On-Time Delivery counts every delivery with an Actual Delivery Date',
     signature: /On-Time Delivery [^:]+: Enterprise [\d.]+, BUGS-325 [\d.]+/,
-    summary: 'On-Time Delivery leaves out deliveries received via Inventory: NRVC_Hall 30/07-28/10/2026 shows 48 of 67; BUGS-325 gives 53 of 74 (the 7 Inventory receipts, 5 on time, are the whole difference). Project team, 28 Oct 2026: caused by old values that were not reset; new records are expected to be correct.' },
+    summary: 'On-Time Delivery leaves out deliveries received via Inventory: NRVC_Hall 30/07-28/10/2026 shows 48 of 67; BUGS-325 gives 53 of 74 (the 7 Inventory receipts, 5 on time, are the whole difference). Cause: old values that were not reset; new records are expected to be correct.' },
   { id: 'SCP-DEF-017', recordedOn: '2026-10-28', modules: ['Enterprise'],
     title: 'Enterprise View BUGS-325: Lead-Time Variance against confirmed or Supplier-to-Material planned lead time',
     signature: /Lead-Time Variance [%n]+: Enterprise [-\d.]+, BUGS-325 [-\d.]+/,
@@ -81,7 +81,7 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-018', recordedOn: '2026-10-28', modules: ['Enterprise'],
     title: 'Enterprise View BUGS-325: Active Alerts are the unread alerts and the projects that have them',
     signature: /Active Alerts: Enterprise \d+, BUGS-325 \d+/,
-    summary: 'Active Alerts is not the unread-alert count: NRVC_Hall 30/07-28/10/2026 shows 236 while the user has 1 unread alert (earlier the same day 365 vs 5). Project team, 28 Oct 2026: caused by old alert values that were not reset; new records are expected to be correct.' },
+    summary: 'Active Alerts is not the unread-alert count: NRVC_Hall 30/07-28/10/2026 shows 236 while the user has 1 unread alert (earlier the same day 365 vs 5). Cause: old alert values that were not reset; new records are expected to be correct.' },
   { id: 'SCP-DEF-020', recordedOn: '2026-10-29', modules: ['User Management'],
     title: 'User Management invites, activates and finds a current-run user',
     signature: /Change Associated Organization rejected \(HTTP 403 [^)]*assign-role/,
@@ -97,18 +97,18 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-019', recordedOn: '2026-10-29', modules: ['Inventory Management'],
     title: 'Inventory smoke: Location, Submittals and UOM views retain exact material identity',
     signature: /Location should return structured records/,
-    summary: 'Inventory lists Steel Bar 255 (0007) on Warehoust _NR with a balance of 115, but its Location and UOM views return "No data found for the given material_master_id and site_id" (other stocked materials, e.g. 43 Inches and Asian Paints, return their records). To confirm with the team whether this is legacy data or a defect.' },
-  // Functional discovery (docs/functional-discovery, scenario PM-REG-FDI-16a); no automated scenario yet.
+    summary: 'Inventory lists Steel Bar 255 (0007) on Warehoust _NR with a balance of 115, but its Location and UOM views return "No data found for the given material_master_id and site_id" (other stocked materials, e.g. 43 Inches and Asian Paints, return their records). To be confirmed whether this is legacy data or a defect.' },
+  // Exploratory finding (scenario PM-REG-FDI-16a); no automated scenario yet.
   { id: 'SCP-DEF-023', recordedOn: '2026-10-30', modules: ['Project Management'], reportNotReproduced: false,
     title: 'FDI Config Invite: Organization list has unique names',
     signature: /Duplicate organization\(s\) in Invite list/,
     summary: 'FDI Config > Invite Users > Organization lists Amazon and Meta twice each (Amazon, Amazon, Meta, Meta, Neuralrays, Rubicon Tiles, Voyage Control) on NRVC_Hall (30 Oct 2026). Product owner: the list must be unique.' },
-  // Functional discovery (scenario PM-REG-INT-16); no automated scenario yet.
+  // Exploratory finding (scenario PM-REG-INT-16); no automated scenario yet.
   { id: 'SCP-DEF-024', recordedOn: '2026-10-30', modules: ['Project Management'], reportNotReproduced: false,
     title: 'XER Import Manage tasks: task checkbox selects the task',
     signature: /XER task checkbox click did not select the task/,
     summary: 'XER Import > Manage tasks ("Select tasks to display"): clicking a task row\'s checkbox does not tick it; clicking elsewhere on the row does (NRVC_Hall, plan SPADE-OYM-1A-2A-BL-1-09-11-2026-1, 30 Oct 2026). Product owner: accepted for now, but an issue.' },
-  // PM flow Regression part 1 (30 Oct 2026), confirmed manually in the browser.
+  // Project Management Regression part 1, confirmed manually in the browser.
   { id: 'SCP-DEF-025', recordedOn: '2026-10-30', modules: ['Project Management'], reportNotReproduced: true,
     title: 'Site Details: Export lists the sites shown on the page',
     signature: /^Site Details export lists \d+ site\(s\) \(Location 1[,)][\s\S]* but the page lists \d+ sites/,
@@ -121,7 +121,7 @@ const KNOWN_DEFECTS = [
     title: 'Left menu: XER Import and Watched Materials are highlighted when open',
     signature: /^Opened but not highlighted as active in the menu: XER Import, Watched Materials$/,
     summary: 'Opening Project Management > Integrations > XER Import or Project Management > Watched Materials does not highlight the menu entry; the other 15 PM entries are highlighted (scenario PM-REG-NAV-01, discovery DEF-C8).' },
-  // PM flow Regression part 2 (30 Oct 2026), confirmed manually in the browser.
+  // Project Management Regression part 2, confirmed manually in the browser.
   { id: 'SCP-DEF-028', recordedOn: '2026-10-30', modules: ['Project Management'], reportNotReproduced: true,
     title: 'Common Utilities: names are unique ignoring case and spaces',
     signature: /^Common Utilities accepted duplicate names/,
@@ -146,10 +146,7 @@ const KNOWN_DEFECTS = [
     title: /filters and searches an active user/,
     signature: /User Management status filter offers no status options|Active filter should exclude invited users \(statuses shown: Active, Invited\)/,
     summary: 'User Management > Filter > status tab is empty: on page load the app requests /api/sso/users/status-count/?project=null and /api/sso/projects/null/members/?project=null, which return HTTP 500, so no status option can be chosen and the list keeps Active and Invited users together (NRVC_Hall, 31 Oct 2026). When the options do load, applying Active still lists Invited users (31 Oct 2026 06:40 run).' },
-  // Full regression of 31 Oct 2026, confirmed manually in the browser.
-  // SCP-DEF-034 (SubContractor Issues rows have 7 cells for 8 columns; ANV-SUB-01) WITHDRAWN on 3 Dec 2026: the dev team
-  // confirmed one subcontractor name spans several rows, so the following rows have one cell less – expected. ANV-SUB-01
-  // now counts the cells carried down by the spanning name.
+  // Full regression findings, confirmed manually in the browser.
   { id: 'SCP-DEF-035', recordedOn: '2026-10-31', modules: ['Analytics', 'Analytics / Independent Reconciliation'],
     title: /Subcontractor Issues: exported report/,
     signature: /waitForEvent: Timeout \d+ms exceeded while waiting for event "download"/,
@@ -157,7 +154,7 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-036', recordedOn: '2026-10-31', modules: ['Analytics', 'Analytics / Independent Reconciliation'],
     title: /Supplier Issues saved table values|Lead Time Analysis: all category averages/,
     signature: /Expected a number, received "—"|Expected a number, received "—"/,
-    summary: 'Analytics > Supplier Issues and Lead Time Analysis show "—" instead of a number for empty measures (e.g. Supplier Issues "Subcontractor not found PRJSUPCHAPLA0000000099 — — — — — —"; Lead Time "Cement — — 0 — 0"). To confirm with the team whether "—" is the intended display for zero/no data.' },
+    summary: 'Analytics > Supplier Issues and Lead Time Analysis show "—" instead of a number for empty measures (e.g. Supplier Issues "Subcontractor not found PRJSUPCHAPLA0000000099 — — — — — —"; Lead Time "Cement — — 0 — 0"). To be confirmed whether "—" is the intended display for zero/no data.' },
   { id: 'SCP-DEF-037', recordedOn: '2026-10-31', modules: ['Enterprise'], statuses: ['Blocked', 'Failed'],
     title: /safe refresh preserves exact site/,
     signature: /Refresh resets the selected site from /,
@@ -169,7 +166,7 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-039', recordedOn: '2026-10-31', modules: ['Project Management'], reportNotReproduced: true,
     title: 'Site upload: an existing site name is rejected as a duplicate',
     signature: /^Site upload with an existing site name \(other case\) added a location/,
-    summary: 'Site Details > Upload with site_name = an existing site in another case (e.g. GATE PMR2-… for "Gate PMR2-…") adds the location of the row to the existing site instead of rejecting the row as a duplicate (product owner R46). Scenario UPL-SITE-08.' },
+    summary: 'Site Details > Upload with site_name = an existing site in another case (e.g. GATE PMR2-… for "Gate PMR2-…") adds the location of the row to the existing site instead of rejecting the row as a duplicate (rule R46). Scenario UPL-SITE-08.' },
   { id: 'SCP-DEF-040', recordedOn: '2026-10-31', modules: ['Project Management'], reportNotReproduced: true,
     title: 'Common UoM belongs to the project',
     signature: /^Common UoM is shared across projects/,
@@ -178,9 +175,7 @@ const KNOWN_DEFECTS = [
     title: 'Procurement Log Configuration: field names are unique',
     signature: /^Procurement Log Configuration accepted a duplicate field name "Spec Section No"/,
     summary: 'Procurement Log Configuration > Add Log Fields accepts the name of a standard field ("Spec Section No"): it is stored as another non-custom "spec_section_no" field (no "(Custom)" label) and the standard field moves to the end of the column order (NRVC_Hall, 31 Oct 2026; the automation disables the added duplicates again). Product owner: names are unique (R2). Scenario PM-REG-PLC-08.' },
-  // 2 Nov 2026: found in Procurement Log functional discovery (docs/functional-discovery/PROCUREMENT_LOG_FUNCTIONAL_DISCOVERY.md); registered with user approval.
-  // SCP-DEF-042 (Edit Submittal accepts an existing Submittal No + Material pair) WITHDRAWN on 24 Nov 2026: the dev team
-  // confirmed this is not an issue. PL-REG-EDT-02 now expects Edit Submittal to save the change.
+  // Found during exploratory testing of the Procurement Log.
   { id: 'SCP-DEF-043', recordedOn: '2026-11-02', modules: ['Procurement Log'], reportNotReproduced: true,
     title: 'Delivered submittal shows its Actual Delivery Date in the Procurement Log',
     signature: /^Delivered submittal has no Actual Delivery Date in the Procurement Log/,
@@ -201,18 +196,18 @@ const KNOWN_DEFECTS = [
     title: 'Export matches the Procurement Log grid columns',
     signature: /^Procurement Log export columns differ from the grid/,
     summary: 'Procurement Log Export (Submittal_Report_<date>.xlsx) has 47 Procore-style columns instead of the grid columns: custom fields missing, "Supplier" empty while "Supplier Name" is filled, literal "None", raw status values and unformatted dates (NRVC_Hall, 2 Nov 2026). Product owner: export must match the grid incl. custom fields (PL-R9). Discovery OBS-PL-9.' },
-  // 11 Nov 2026: found by the end-to-end smoke (tests/pm-flow/e2e-smoke.spec.js); registered with user approval.
+  // Found by the end-to-end flow (tests/e2e/business-flow-e2e.spec.js).
   { id: 'SCP-DEF-048', recordedOn: '2026-11-11', modules: ['User Management', 'Supplier Approval'], reportNotReproduced: true,
     title: 'A new supplier can be linked to its supplier user (Promote to SSO Organisation)',
     signature: /^New supplier user cannot see its submittal/,
     summary: 'Supplier List row action "Promote to SSO Organisation" shows no dialog and sends no request, so a supplier added in Supplier List never becomes an SSO organisation. A user invited with role Supplier who sets up an SSO organisation with the same name ("Supplier E2E2611110828") sees 0 submittals in the Procurement Log, including the submittal of that supplier and its delivery opened by direct URL, and so cannot complete the pre-shipping checklist (NRVC_Hall, 11 Nov 2026).' },
-  // 11 Nov 2026: found by the end-to-end smoke; registered as a known issue with user approval.
+  // Found by the end-to-end flow.
   // scenarioIds: the E2E TC-24 (module "Analytics") repeats the dashboard spend check and fails with the same signature.
   { id: 'SCP-DEF-049', recordedOn: '2026-11-11', modules: ['Management Dashboard'], scenarioIds: ['TC-24'], reportNotReproduced: true,
     title: 'Management Dashboard spend matches the Procurement Log value in the project currency',
     signature: /^Dashboard spend differs from the Procurement Log Value Delivered/,
     summary: 'The Materials table "Spend" of a category rises by the sum of QTY × component Value and is shown in $, while the Procurement Log shows the component Value as the total in ₹ ("Value Delivered" ₹1,000.00 for QTY 10, Value 1000). E2E2611111224-SUB (10 × ₹1,000 and 5 × ₹500 components) raised the spend of its category by $12,500 against ₹1,500 delivered (NRVC_Hall, 11 Nov 2026).' },
-  // 13 Nov 2026: User Management findings of the full regression, confirmed as application issues by the user.
+  // User Management findings of the full regression, confirmed as application issues.
   { id: 'SCP-DEF-050', recordedOn: '2026-11-13', modules: ['User Management'], reportNotReproduced: true,
     title: 'Duplicate invite rejected (R2)',
     signature: /^Duplicate invite was accepted \(OBS-UM-1\)/,
@@ -225,42 +220,38 @@ const KNOWN_DEFECTS = [
     title: 'Filter narrows rows',
     signature: /^Filter tabs offer no values \(OBS-UM-4\)/,
     summary: 'User Management "Filter" dialog: the "status" tab offers no values (no "Invited" option), so the list cannot be filtered by status (UM-REG-11, NRVC_Hall, 13 Nov 2026).' },
-  // 21 Nov 2026: Inventory regression findings captured so the flow can run while the client is unavailable.
-  // confirmation: 'pending' = the expected behaviour is not yet confirmed by the client/team; the entry records
-  // today's behaviour and must be reviewed (kept, changed or removed) once the team answers. See
-  // docs/automation-gap-analysis/PENDING_CONFIRMATIONS.md. Nothing is raised in Jira.
+  // Inventory regression findings.
+  // confirmation: 'pending' = the expected behaviour is not yet confirmed; the entry records the current behaviour and
+  // must be reviewed (kept, changed or removed) once the expected behaviour is confirmed.
   { id: 'SCP-DEF-053', recordedOn: '2026-11-21', modules: ['Inventory Management'], scenarioIds: ['INV-REG-12'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Available stock hint = location balance',
     signature: /^Form "Available at" hint differs from the Location view/,
-    summary: 'PENDING TEAM CONFIRMATION. Add Activity shows "Available at Gate 5: 68 Pieces" while the material Location view shows Gate 5 = 94, read 7 s apart with no activity between (43 Inches, Warehoust _NR, NRVC_Hall, 21 Nov 2026). The save check uses the form figure. The Location view rows also add up to more than the site total. OBS-INV-14.' },
+    summary: 'To be confirmed: Add Activity shows "Available at Gate 5: 68 Pieces" while the material Location view shows Gate 5 = 94, read 7 s apart with no activity between (43 Inches, Warehoust _NR, NRVC_Hall, 21 Nov 2026). The save check uses the form figure. The Location view rows also add up to more than the site total. OBS-INV-14.' },
   { id: 'SCP-DEF-054', recordedOn: '2026-11-21', modules: ['Inventory Management'], scenarioIds: ['INV-REG-09'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'QTY with 3 decimals',
     signature: /^Unexpected rejection message \(OBS-INV-10\)/,
-    summary: 'PENDING TEAM CONFIRMATION. QTY 1.555 is rejected and the stock is unchanged, but the message is only "Invalid data provided. Invalid data provided." (generic and shown twice). Decimal limit and wording are not confirmed. OBS-INV-10.' },
+    summary: 'To be confirmed: QTY 1.555 is rejected and the stock is unchanged, but the message is only "Invalid data provided. Invalid data provided." (generic and shown twice). Decimal limit and wording are not confirmed. OBS-INV-10.' },
   { id: 'SCP-DEF-055', recordedOn: '2026-11-21', modules: ['Inventory Management'], scenarioIds: ['INV-REG-15'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Grid refreshes after an activity',
     signature: /^Grid inventory is stale after a manual activity/,
-    summary: 'PENDING TEAM CONFIRMATION. After a Loss of 1 the Inventory Management list still shows the old quantity (587, expected 586) until a full page reload. OBS-INV-4.' },
+    summary: 'To be confirmed: After a Loss of 1 the Inventory Management list still shows the old quantity (587, expected 586) until a full page reload. OBS-INV-4.' },
   { id: 'SCP-DEF-056', recordedOn: '2026-11-21', modules: ['Inventory Management'], scenarioIds: ['INV-REG-20'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Ledger columns',
     signature: /^Ledger Submittal column shows the Spec Section No/,
-    summary: 'PENDING TEAM CONFIRMATION. The ledger "Submittal" column shows the Spec Section No (PLD1102-SPEC-07) instead of the Submittal No (PLD1102-SUB-07). Either the column name or the value is wrong. OBS-INV-1.' },
+    summary: 'To be confirmed: The ledger "Submittal" column shows the Spec Section No (PLD1102-SPEC-07) instead of the Submittal No (PLD1102-SUB-07). Either the column name or the value is wrong. OBS-INV-1.' },
   { id: 'SCP-DEF-057', recordedOn: '2026-11-21', modules: ['Inventory Management'], scenarioIds: ['INV-REG-22'], reportNotReproduced: true,
     title: 'Export is the balance list (INV-R2)',
     signature: /^Export is the activity log, not the balance list/,
     summary: 'Inventory Management "Export" downloads the activity log (Inventory Activity ID, Action, From/To Location, Action Quantity, …) instead of the stock balance list (Material ID, Material Name, Inventory). Rule INV-R2 is confirmed. OBS-INV-8.' },
-  // SCP-DEF-058 (header site/location changes after a selection or reload; INV-REG-23, TC-25.04) WITHDRAWN on 29 Nov 2026:
-  // the user confirmed this is expected – pages do not reload their data from the selection, and the previous Inventory
-  // page worked the same way. TC-25.04 now only records the re-selections.
-  // 21 Nov 2026, Phase 1 of the gap analysis: confirmed rules that fail with no defect logged (gap report X10/X11).
+  // Confirmed rules that fail with no defect logged.
   { id: 'SCP-DEF-059', recordedOn: '2026-11-21', modules: ['Project Management'], scenarioIds: ['PM-REG-SYS-05'], reportNotReproduced: true,
     title: 'System Messages: Ends before Starts',
     signature: /^Ends before Starts: no error or warning shown \(R27\)/,
-    summary: 'System Messages › New message with Ends earlier than Starts: the message is not created, but no error or warning is shown. Rule R27 / REQ-PM-091 is confirmed (product owner, 30 Oct 2026). Observed 20 Nov 2026, NRVC_Hall.' },
+    summary: 'System Messages › New message with Ends earlier than Starts: the message is not created, but no error or warning is shown. Rule R27 / REQ-PM-091. Observed 20 Nov 2026, NRVC_Hall.' },
   { id: 'SCP-DEF-060', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-DLV-19'], reportNotReproduced: true,
     title: 'Required Remaining Qty subtracts logged deliveries (PL-R15)',
     signature: /^12 ordered − 4 logged/,
@@ -272,163 +263,149 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-062', recordedOn: '2026-11-21', scenarioIds: ['T543-12'], reportNotReproduced: true,
     title: 'Category API without project_id returns only this project',
     signature: /^categories leak across projects/,
-    summary: 'GET /api/project_material_category/ without project_id returns 757 categories from 15 projects instead of only the current project (BUGS-543 ticket suite, 20 Nov 2026). Possible cross-project data exposure; to be assessed by the team.' },
+    summary: 'GET /api/project_material_category/ without project_id returns 757 categories from 15 projects instead of only the current project (BUGS-543 ticket suite, 20 Nov 2026). Possible cross-project data exposure; to be assessed.' },
   { id: 'SCP-DEF-063', recordedOn: '2026-11-21', modules: ['Project Management'], scenarioIds: ['PM-REG-PSC-02'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'PreShipping Checklist: Enabled tick saves automatically',
     signature: /^Switching "Enabled" OFF on a PreShipping question was not kept after reload/,
-    summary: 'PENDING TEAM CONFIRMATION. PreShipping Checklist: unticking "Enabled" on the last question (Count 1) shows no message and the box is ticked again after a reload (both attempts, 21 Nov 2026, NRVC_Hall). Switching a question ON was saved on 13 and 17 Nov. Question: may a question that is already in use be disabled?' },
+    summary: 'To be confirmed: PreShipping Checklist: unticking "Enabled" on the last question (Count 1) shows no message and the box is ticked again after a reload (both attempts, 21 Nov 2026, NRVC_Hall). Switching a question ON was saved on 13 and 17 Nov. Question: may a question that is already in use be disabled?' },
   { id: 'SCP-DEF-064', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-LST-09'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Advanced Filter numeric operator',
     signature: /^Advanced Filter ".*>= 7" returned no rows/,
-    summary: 'PENDING TEAM CONFIRMATION. Procurement Log › Filters › Add Condition on a custom number field ("Total Count …") with ">=" 7 returns no rows although the run submittal holds 7. Failed in every Procurement Log part 3 run (17 Nov – 21 Nov 2026), NRVC_Hall. Note: the log has four "Total Count …" custom fields; question: is ">=" supported on custom number fields?' },
+    summary: 'To be confirmed: Procurement Log › Filters › Add Condition on a custom number field ("Total Count …") with ">=" 7 returns no rows although the run submittal holds 7. Failed in every Procurement Log part 3 run (17 Nov – 21 Nov 2026), NRVC_Hall. Note: the log has four "Total Count …" custom fields; question: is ">=" supported on custom number fields?' },
   { id: 'SCP-DEF-065', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-CMP-09'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Update Status to Ordered At Risk',
     signature: /^Update Status to Ordered At Risk left the status at/,
-    summary: 'PENDING TEAM CONFIRMATION. Component › Other Actions › Update Status "Ordered At Risk" with a comment, ADD: after reopening the submittal the component status is still "Ordered". Failed in every Procurement Log part 3 run (17–21 Nov 2026). Question: may an Ordered component move to Ordered At Risk?' },
+    summary: 'To be confirmed: Component › Other Actions › Update Status "Ordered At Risk" with a comment, ADD: after reopening the submittal the component status is still "Ordered". Failed in every Procurement Log part 3 run (17–21 Nov 2026). Question: may an Ordered component move to Ordered At Risk?' },
   { id: 'SCP-DEF-066', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-DLV-18'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Files tab lists the component files',
     signature: /^Delivery table replaced by the files list/,
-    summary: 'PENDING TEAM CONFIRMATION. Component view: clicking the "Files" tab keeps the delivery table (Location column) on screen; the files list does not appear (OBS-PL-30). Failed in every Procurement Log part 3 run (17–21 Nov 2026).' },
+    summary: 'To be confirmed: Component view: clicking the "Files" tab keeps the delivery table (Location column) on screen; the files list does not appear (OBS-PL-30). Failed in every Procurement Log part 3 run (17–21 Nov 2026).' },
   { id: 'SCP-DEF-067', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-EDT-07', 'SHP-REG-03', 'SHP-REG-08'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'International Shipments shows the procurement date and status',
     signature: /^(International Shipments row shows the component Required Date|New shipment starts at Pending Order|Required Date is "-")/,
-    summary: 'PENDING TEAM CONFIRMATION. After Flag International the International Shipments row shows Required Date "-" and status "Pending Order" although the component has a Required Date and is Ordered (OBS-PL-19). Failed in every Procurement Log part 3 run (17–21 Nov 2026).' },
+    summary: 'To be confirmed: After Flag International the International Shipments row shows Required Date "-" and status "Pending Order" although the component has a Required Date and is Ordered (OBS-PL-19). Failed in every Procurement Log part 3 run (17–21 Nov 2026).' },
   { id: 'SCP-DEF-068', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-ALR-02'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Create Alert validates required fields',
     signature: /^Client-side required messages instead of a server failure/,
-    summary: 'PENDING TEAM CONFIRMATION. Row menu › Alert › Add Alert › Submit with empty fields shows the server message "Failed to create alert. Please try again." instead of required-field messages (OBS-PL-28). Failed in every Procurement Log part 3 run (17–21 Nov 2026).' },
+    summary: 'To be confirmed: Row menu › Alert › Add Alert › Submit with empty fields shows the server message "Failed to create alert. Please try again." instead of required-field messages (OBS-PL-28). Failed in every Procurement Log part 3 run (17–21 Nov 2026).' },
   { id: 'SCP-DEF-069', recordedOn: '2026-11-21', modules: ['Document Management'], scenarioIds: ['DOC-REG-04'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Uploaded By is the real user',
     signature: /Uploaded By is "[^"@]*" \(OBS-DOC-1\/2\)/,
-    summary: 'PENDING TEAM CONFIRMATION. All Documents, Category "PO File": the Uploaded By column shows "Unknown" (Category "Pdf": "test") instead of the uploading user (OBS-DOC-1/2). Failed in every All Modules regression run (17–21 Nov 2026).' },
+    summary: 'To be confirmed: All Documents, Category "PO File": the Uploaded By column shows "Unknown" (Category "Pdf": "test") instead of the uploading user (OBS-DOC-1/2). Failed in every All Modules regression run (17–21 Nov 2026).' },
   { id: 'SCP-DEF-070', recordedOn: '2026-11-21', modules: ['Management Dashboard'], scenarioIds: ['DSH-REG-09'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Trigger Alert reaches the user',
     signature: /^Trigger Alert reaches the user \(PL-R14, OBS-DSH-1\): not found in Notifications/,
-    summary: 'PENDING TEAM CONFIRMATION. The "Delivery for Item …" trigger alert set up by the run is not listed in Management Dashboard › Notifications, neither on the first page nor with filter All + search (PL-R14, OBS-DSH-1). Failed in every All Modules regression run (17–21 Nov 2026). Question: is the alert delivered as a notification, and when?' },
+    summary: 'To be confirmed: The "Delivery for Item …" trigger alert set up by the run is not listed in Management Dashboard › Notifications, neither on the first page nor with filter All + search (PL-R14, OBS-DSH-1). Failed in every All Modules regression run (17–21 Nov 2026). Question: is the alert delivered as a notification, and when?' },
   { id: 'SCP-DEF-071', recordedOn: '2026-11-21', modules: ['Project Management'], scenarioIds: ['PM-REG-SITE-11'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Export sites',
     signature: /^Site Details export: export has \d+ distinct sites/,
-    summary: 'PENDING TEAM CONFIRMATION. Site Details › Export: the .xlsx has fewer distinct sites than the page (79 vs 92 on 21 Nov 2026), includes a row from another project and shows an internal ID in the Location Type column. Failed in every PM regression run (17–21 Nov 2026). Possible cross-project data in the export; to be assessed by the team.' },
+    summary: 'To be confirmed: Site Details › Export: the .xlsx has fewer distinct sites than the page (79 vs 92 on 21 Nov 2026), includes a row from another project and shows an internal ID in the Location Type column. Failed in every PM regression run (17–21 Nov 2026). Possible cross-project data in the export; to be assessed.' },
   { id: 'SCP-DEF-072', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-CMP-18'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Delete component',
     signature: /^Component row still listed after Delete/,
-    summary: 'PENDING TEAM CONFIRMATION. Submittal page › component row "Other Actions ▾" › Delete › confirm "Delete": no message is shown and the component row is still listed after a reload (component with lead time Confirmed, not ordered). Failed in 4 of the last 5 Procurement Log part 2 runs (17–21 Nov 2026), passed on 18 Nov. Question: may a component with a confirmed lead time be deleted? If not, should a message say so?' },
+    summary: 'To be confirmed: Submittal page › component row "Other Actions ▾" › Delete › confirm "Delete": no message is shown and the component row is still listed after a reload (component with lead time Confirmed, not ordered). Failed in 4 of the last 5 Procurement Log part 2 runs (17–21 Nov 2026), passed on 18 Nov. Question: may a component with a confirmed lead time be deleted? If not, should a message say so?' },
   { id: 'SCP-DEF-073', recordedOn: '2026-11-21', modules: ['Procurement Log'], scenarioIds: ['PL-REG-DLV-16'], reportNotReproduced: false,
     confirmation: 'pending',
     title: 'Component header shows the unit of measure',
     signature: /^Required QTY shows "undefined" instead of the unit/,
-    summary: 'PENDING TEAM CONFIRMATION. Intermittent: after reloading the component view, the header shows "Required QTY: 12 undefined" instead of "12 Pieces" (21 Nov 2026 17:02 run, both attempts; passed in other runs, sometimes only on retry). Question: is the unit loaded after the header is drawn?' },
+    summary: 'To be confirmed: Intermittent: after reloading the component view, the header shows "Required QTY: 12 undefined" instead of "12 Pieces" (21 Nov 2026 17:02 run, both attempts; passed in other runs, sometimes only on retry). Question: is the unit loaded after the header is drawn?' },
   // Not reproduced by the suites any more: they use the server date for PO Date and the Created At filter (poToday in
-  // tests/pm-flow/support/pl-flow.js). The signature only matches if a test is changed back to the browser date.
+  // src/support/pl-flow.js). The signature only matches if a test is changed back to the browser date.
   { id: 'SCP-DEF-074', recordedOn: '2026-11-22', modules: ['Procurement Log'], scenarioIds: ['PL-REG-CMP-02', 'PL-REG-CMP-04', 'PL-REG-LST-02', 'TC-10'], reportNotReproduced: false,
     confirmation: 'pending',
     title: 'PO Date "today" rejected between 00:00 and 05:30 IST (server uses the UTC date)',
     signature: /^Add Component was not saved; the form shows "Invalid data provided/,
-    summary: 'PENDING TEAM CONFIRMATION. From 00:00 to 05:30 IST, "Add Component" with PO Date = today (the date the date picker offers as today) is refused with "Invalid data provided."; the server answers 400 "PO date cannot be in the future. Use today\'s date or an earlier date." because it compares with its UTC date (still yesterday). The same window makes the Procurement Log "Start date" = today filter hide records created today, and Alerts/Notifications show the previous day\'s date on items created that night. Found by the overnight run of 21/22 Nov 2026 (PL-REG-CMP-02/04/05/06/08/10, PL-REG-LST-02, E2E TC-10 and the cases after it) and confirmed by a probe at 02:15 IST. Question: should "today" follow the user\'s (project) time zone?' },
-  // SCP-DEF-075 (Bulk Edit Roll Back does not restore Lead Time Confirmed; T517-15) WITHDRAWN on 3 Dec 2026: the dev team
-  // confirmed Bulk Edit does not modify the lead time confirmation; a Procurement Log user confirms the lead time on each
-  // submittal. T517-15 now checks the restored supplier and lead time, then confirms the lead time individually.
-  // SCP-DEF-076 (Supplier is offered the material bulk upload; T508-18) WITHDRAWN on 3 Dec 2026: the dev team confirmed a
-  // user can upload when the upload feature is ticked for them in the Super Admin app, otherwise not. T508-18 now checks that
-  // "Upload" on Material Master follows the Supplier's access (role permission "material:add" on the project).
+    summary: 'To be confirmed: From 00:00 to 05:30 IST, "Add Component" with PO Date = today (the date the date picker offers as today) is refused with "Invalid data provided."; the server answers 400 "PO date cannot be in the future. Use today\'s date or an earlier date." because it compares with its UTC date (still yesterday). The same window makes the Procurement Log "Start date" = today filter hide records created today, and Alerts/Notifications show the previous day\'s date on items created that night. Found by the overnight run of 21/22 Nov 2026 (PL-REG-CMP-02/04/05/06/08/10, PL-REG-LST-02, E2E TC-10 and the cases after it) and confirmed by a probe at 02:15 IST. Question: should "today" follow the user\'s (project) time zone?' },
   { id: 'SCP-DEF-077', recordedOn: '2026-11-22', modules: ['Role-based access'], scenarioIds: ['PM-REG-ROLE-05'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Project Management pages open by URL without the role\'s PM tab access',
     signature: /^PM pages usable by URL without PM tab access/,
-    summary: 'PENDING TEAM CONFIRMATION. The Supplier and Subcontractor roles (Voyage Control Admin › Roles) do not enable "Menu: Project Management section" / "Screen: Project Management: View project management screen", and the menu is hidden, but both accounts can open Material Master and Site Details by typing the URL (/material-master, /site-details); the Subcontractor also Inventory Control and Watched Materials. System Messages is blocked. Read-only role suite, 22 Nov 2026. Question: should every PM page be refused without PM tab access (R52)?' },
+    summary: 'To be confirmed: The Supplier and Subcontractor roles (Voyage Control Admin › Roles) do not enable "Menu: Project Management section" / "Screen: Project Management: View project management screen", and the menu is hidden, but both accounts can open Material Master and Site Details by typing the URL (/material-master, /site-details); the Subcontractor also Inventory Control and Watched Materials. System Messages is blocked. Read-only role suite, 22 Nov 2026. Question: should every PM page be refused without PM tab access (R52)?' },
   { id: 'SCP-DEF-078', recordedOn: '2026-11-22', modules: ['Role-based access'], scenarioIds: ['PM-REG-ROLE-08'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Subcontractor sees the Enterprise menu that its role does not enable',
     signature: /^menu entries that do not follow the role: Enterprise/,
-    summary: 'PENDING TEAM CONFIRMATION. The Subcontractor role does not enable "Menu: Enterprise", but the Subcontractor account\'s left menu shows "Enterprise" (the Supplier role enables it and shows it, as expected). Read-only role suite, 22 Nov 2026. Question: is Enterprise meant to be shown regardless of the menu permission?' },
+    summary: 'To be confirmed: The Subcontractor role does not enable "Menu: Enterprise", but the Subcontractor account\'s left menu shows "Enterprise" (the Supplier role enables it and shows it, as expected). Read-only role suite, 22 Nov 2026. Question: is Enterprise meant to be shown regardless of the menu permission?' },
   { id: 'SCP-DEF-079', recordedOn: '2026-11-22', modules: ['Project Management'], scenarioIds: ['PM-REG-FDI-05n'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'A submitted FDI report hides its notes after "Need Overall Notes" is switched off',
     signature: /^submitted report unchanged/,
-    summary: 'PENDING TEAM CONFIRMATION. With "Need Overall Notes to be captured" = Yes an inspection was submitted with Observation/Notes text, and Inspection Detail showed it. After the setting was switched to No, the same submitted report (Inspection Detail) no longer shows the notes. PM-REG-FDI-05n expects a submitted report to stay as it was submitted; only new reports should follow the new setting. FDI settings suite, 22 Nov 2026.' },
+    summary: 'To be confirmed: With "Need Overall Notes to be captured" = Yes an inspection was submitted with Observation/Notes text, and Inspection Detail showed it. After the setting was switched to No, the same submitted report (Inspection Detail) no longer shows the notes. PM-REG-FDI-05n expects a submitted report to stay as it was submitted; only new reports should follow the new setting. FDI settings suite, 22 Nov 2026.' },
   { id: 'SCP-DEF-080', recordedOn: '2026-11-22', modules: ['Project Management'], scenarioIds: ['PM-REG-FDI-05h'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'FDI inspection form lists only image files; pdf, xlsx and csv are not shown',
     signature: /^jpg, png, pdf, xlsx and csv all listed on the form/,
-    summary: 'PENDING TEAM CONFIRMATION. With "Enable Uploading of Photos?" = Yes, one file each of .jpg, .png, .pdf, .xlsx and .csv was added through "Add photo" on the inspection form. No error is shown, but only the two images appear on the form; the pdf, xlsx and csv files are not listed. PM-REG-FDI-05h expects all five types to be accepted and listed. Question: are only images meant to be accepted (then the picker should refuse the others with a message)? FDI settings suite, 22 Nov 2026.' },
+    summary: 'To be confirmed: With "Enable Uploading of Photos?" = Yes, one file each of .jpg, .png, .pdf, .xlsx and .csv was added through "Add photo" on the inspection form. No error is shown, but only the two images appear on the form; the pdf, xlsx and csv files are not listed. PM-REG-FDI-05h expects all five types to be accepted and listed. Question: are only images meant to be accepted (then the picker should refuse the others with a message)? FDI settings suite, 22 Nov 2026.' },
   { id: 'SCP-DEF-081', recordedOn: '2026-11-22', modules: ['Project Management'], scenarioIds: ['PM-REG-SITE-07'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'A site that has deliveries and stock can be deleted',
     signature: /still listed \(delete of a site with deliveries must be refused\)/,
-    summary: 'PENDING TEAM CONFIRMATION. Site Details › run site "Site T2 Pmr2-2611211745" (it had received run deliveries; Inventory showed 4 units there) › Delete › the generic "Are you sure you want to proceed?" › Delete → "Site deleted successfully!". PM-REG-SITE-07 expects deleting a site in use to be blocked or warned (as Material Master does for a material with stock history: "This material can\'t be deleted because stock has already been received, issued, or moved for it"). PM decision cases, 22 Nov 2026 (run-created site; approved by the user).' },
+    summary: 'To be confirmed: Site Details › run site "Site T2 Pmr2-2611211745" (it had received run deliveries; Inventory showed 4 units there) › Delete › the generic "Are you sure you want to proceed?" › Delete → "Site deleted successfully!". PM-REG-SITE-07 expects deleting a site in use to be blocked or warned (as Material Master does for a material with stock history: "This material can\'t be deleted because stock has already been received, issued, or moved for it"). (run-created site).' },
   { id: 'SCP-DEF-082', recordedOn: '2026-11-23', modules: ['Project Management'], scenarioIds: ['PM-REG-INT-02'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Booking Integration accepts Submit with an empty Booking System Project ID and shows no message',
     signature: /^a validation message for the empty Booking ID/,
-    summary: 'PENDING TEAM CONFIRMATION. Project Management › Integrations › Booking Integration (NRVC_Hall): "Booking System Project ID" empty › Submit → no validation or error message is shown (after a reload the field is still empty, nothing linked). PM-REG-INT-02 expects a validation message for the required field (expectation confirmed by the user on 22 Nov 2026). PM decision cases, overnight run 22-23 Nov 2026.' },
+    summary: 'To be confirmed: Project Management › Integrations › Booking Integration (NRVC_Hall): "Booking System Project ID" empty › Submit → no validation or error message is shown (after a reload the field is still empty, nothing linked). PM-REG-INT-02 expects a validation message for the required field. PM decision cases, overnight run 22-23 Nov 2026.' },
   { id: 'SCP-DEF-083', recordedOn: '2026-11-23', modules: ['International Shipments'], scenarioIds: ['SHP-REG-06'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'International Shipments status change gives no confirmation',
     signature: /^Status change gives no confirmation/,
-    summary: 'PENDING TEAM CONFIRMATION. International Shipments › row status select › "Shipped" → no toast or other confirmation (OBS-SHP-2). Run again on 23 Nov 2026 at the user request (International Shipments back in scope for the demo).' },
+    summary: 'To be confirmed: International Shipments › row status select › "Shipped" → no toast or other confirmation (OBS-SHP-2).' },
   { id: 'SCP-DEF-084', recordedOn: '2026-11-23', modules: ['International Shipments'], scenarioIds: ['SHP-REG-09'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Enterprise Shipments "Open" goes to the shipments list, not the shipment',
     signature: /^Open goes to the shipments list, not the shipment/,
-    summary: 'PENDING TEAM CONFIRMATION. Enterprise Shipments › search the run submittal › "Open" → the shipments list opens instead of that shipment (the URL does not name the submittal) (OBS-SHP-3). Run again on 23 Nov 2026 at the user request.' },
+    summary: 'To be confirmed: Enterprise Shipments › search the run submittal › "Open" → the shipments list opens instead of that shipment (the URL does not name the submittal) (OBS-SHP-3).' },
   { id: 'SCP-DEF-085', recordedOn: '2026-11-23', modules: ['Supplier List'], scenarioIds: ['SL-REG-15'], reportNotReproduced: true,
     confirmation: 'pending',
     title: '"Promote to SSO Organisation" does nothing',
     signature: /^Promote to SSO Organisation does nothing/,
-    summary: 'PENDING TEAM CONFIRMATION. Supplier List › run supplier row menu › "Promote to SSO Organisation" → no dialog, no message and no request to the server; the row (Type "Supplier", Source "-") is unchanged. Expected (user decision 22 Nov 2026: the system allows it): the supplier is promoted, with a confirmation. Checked twice on 23 Nov 2026 (supplier of run APR2611221727).' },
+    summary: 'To be confirmed: Supplier List › run supplier row menu › "Promote to SSO Organisation" → no dialog, no message and no request to the server; the row (Type "Supplier", Source "-") is unchanged. Expected (the system allows it): the supplier is promoted, with a confirmation. Checked twice on 23 Nov 2026 (supplier of run APR2611221727).' },
   { id: 'SCP-DEF-086', recordedOn: '2026-11-23', modules: ['Project Management'], scenarioIds: ['PM-REG-CFG-13', 'PM-REG-CFG-15'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Daily batch raises no not-ordered / lead-time alert inside the 1-week window',
     signature: /^No daily-batch alert for/,
-    summary: 'PENDING TEAM CONFIRMATION. NRVC_Hall, alert week threshold 1. Seeded 22 Nov 2026: CFL2611221709-SUB-N (component not ordered) and CFL2611221709-SUB-L (ordered with PO, lead time not confirmed), both with Date Required on Site 28/11/2026. On 23 Nov 2026 after the 05:00-06:00 IST batch, Management Dashboard > Alerts searched by submittal number shows only the creation notice for each, no not-ordered or lead-time alert. Control CFL2611221709-SUB-C (13/12/2026) correctly has no alert. Team to confirm the batch ran and the threshold in effect.' },
+    summary: 'To be confirmed: NRVC_Hall, alert week threshold 1. Seeded 22 Nov 2026: CFL2611221709-SUB-N (component not ordered) and CFL2611221709-SUB-L (ordered with PO, lead time not confirmed), both with Date Required on Site 28/11/2026. On 23 Nov 2026 after the 05:00-06:00 IST batch, Management Dashboard > Alerts searched by submittal number shows only the creation notice for each, no not-ordered or lead-time alert. Control CFL2611221709-SUB-C (13/12/2026) correctly has no alert. Team to confirm the batch ran and the threshold in effect.' },
   { id: 'SCP-DEF-087', recordedOn: '2026-11-23', modules: ['Analytics'], scenarioIds: ['ANV-AGG-02'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Aggregate Stats project table shows the project ID, not the name',
     signature: /^Project table shows the project ID instead of its name/,
-    summary: 'PENDING TEAM CONFIRMATION. Analytics > Aggregate Stats > project table: the first column shows the project ID (PRJSUPCHAPLA0000000095) instead of the project name NRVC_Hall (ANA-F03, 18 Nov 2026 validation). Re-checked 23 Nov 2026.' },
-  // SCP-DEF-088 (Aggregate Stats Export gives the template, not the data; ANV-AGG-03) WITHDRAWN on 3 Dec 2026: the dev team
-  // confirmed the export is the template with sample data – not an issue. ANV-AGG-03 now checks that the file downloads.
+    summary: 'To be confirmed: Analytics > Aggregate Stats > project table: the first column shows the project ID (PRJSUPCHAPLA0000000095) instead of the project name NRVC_Hall (ANA-F03, 18 Nov 2026 validation). Re-checked 23 Nov 2026.' },
   { id: 'SCP-DEF-089', recordedOn: '2026-11-23', modules: ['Analytics'], scenarioIds: ['ANV-SUB-02'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'SubContractor Issues Project Name shows project IDs',
     signature: /^Project Name shows the project ID/,
-    summary: 'PENDING TEAM CONFIRMATION. Analytics > SubContractor Issues > Project Name column: 55 of 214 rows show a project ID (e.g. PRJSUPCHAPLA0000000063) instead of the project name, although the API returns project_name (ANA-F20). Re-checked 23 Nov 2026.' },
-  // SCP-DEF-090 (SubContractor Issues repeats the project totals on every subcontractor; ANV-SUB-03) WITHDRAWN on 3 Dec 2026:
-  // the dev team confirmed the values are per subcontractor and no cumulative total is shown – expected. ANV-SUB-03 now
-  // checks per-subcontractor rows with numeric values and no total row.
-  // SCP-DEF-091 (Supplier Issues KPI cards inflated by duplicated rows; ANV-SUP-01) WITHDRAWN on 3 Dec 2026: the dev team
-  // confirmed the values on Supplier Issues and SubContractor Issues are both correct. ANV-SUP-01 now checks that the six KPI
-  // cards equal the SubContractor Issues sums (3 / 3 / 1 / 0 / 4 / 15 on NRVC_Hall, 3 Dec 2026).
+    summary: 'To be confirmed: Analytics > SubContractor Issues > Project Name column: 55 of 214 rows show a project ID (e.g. PRJSUPCHAPLA0000000063) instead of the project name, although the API returns project_name (ANA-F20). Re-checked 23 Nov 2026.' },
   { id: 'SCP-DEF-092', recordedOn: '2026-11-23', modules: ['Analytics'], scenarioIds: ['ANV-SUP-02'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Supplier Issues Delivery Performance shows no data while deliveries are impacted',
     signature: /^Delivery Performance shows "No delivery data"/,
-    summary: 'PENDING TEAM CONFIRMATION. Analytics > Supplier Issues: the Delivery Performance panel says "No delivery data" while the KPI card shows 574 deliveries impacted (ANA-F22). Re-checked 23 Nov 2026.' },
+    summary: 'To be confirmed: Analytics > Supplier Issues: the Delivery Performance panel says "No delivery data" while the KPI card shows 574 deliveries impacted (ANA-F22). Re-checked 23 Nov 2026.' },
   { id: 'SCP-DEF-093', recordedOn: '2026-11-23', modules: ['Analytics'], scenarioIds: ['ANV-SCI-01'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Supply Chain Intelligence does not follow the selected venue',
     signature: /^Supply Chain Intelligence data requests do not carry both/,
-    summary: 'PENDING TEAM CONFIRMATION. Analytics > Supply Chain Intelligence: the data requests (/api/salesflow/supply_chain/...) carry only project_id and range, no venue or site, so the page cannot follow the selected venue. User decision 18 Nov 2026: the page must follow the selected project and venue (ANA-DEF-15). Re-checked 23 Nov 2026.' },
+    summary: 'To be confirmed: Analytics > Supply Chain Intelligence: the data requests (/api/salesflow/supply_chain/...) carry only project_id and range, no venue or site, so the page cannot follow the selected venue. User decision 18 Nov 2026: the page must follow the selected project and venue (ANA-DEF-15). Re-checked 23 Nov 2026.' },
   { id: 'SCP-DEF-094', recordedOn: '2026-11-23', modules: ['Analytics'], scenarioIds: ['ANV-EMI-01'], reportNotReproduced: true,
     confirmation: 'pending',
     title: 'Emissions Report Export CSV has no data rows',
     signature: /^CSV has no data rows although shipments are listed/,
-    summary: 'PENDING TEAM CONFIRMATION. Analytics > Emissions Report: 76 shipments are listed, but Export CSV (Emissions_Report_<date>.csv) holds only the header row; the export is per transport leg and the listed shipments have no legs. Expected: a row for each listed shipment. Re-checked 23 Nov 2026.' },
+    summary: 'To be confirmed: Analytics > Emissions Report: 76 shipments are listed, but Export CSV (Emissions_Report_<date>.csv) holds only the header row; the export is per transport leg and the listed shipments have no legs. Expected: a row for each listed shipment. Re-checked 23 Nov 2026.' },
   { id: 'SCP-DEF-095', recordedOn: '2026-11-29', modules: ['Analytics'], scenarioIds: ['ANV-AGG-10'], reportNotReproduced: true,
     title: 'Values are shown in the project currency',
     signature: /^Project currency is [A-Z]{3} but VALUE DELIVERED shows/,
-    summary: 'Analytics > Aggregate Stats: the project currency is INR ("INR - Indian Rupees" in the header) but VALUE DELIVERED shows "$3,734,161" (rule R58: values use the project currency). Seen in the 28 Nov 2026 full regression; the user confirmed on 29 Nov 2026 that the currency issues are valid defects.' },
-  // ---------- Confirmed by the user on 2 Dec 2026 (answers to OPEN_QUESTIONS_2026-12-02.pdf §3) ----------
+    summary: 'Analytics > Aggregate Stats: the project currency is INR ("INR - Indian Rupees" in the header) but VALUE DELIVERED shows "$3,734,161" (rule R58: values use the project currency). Seen in the 28 Nov 2026 full regression.' },
+  // ---------- Confirmed application issues ----------
   { id: 'SCP-DEF-096', recordedOn: '2026-12-02', modules: ['International Shipments'], scenarioIds: ['SHP-REG-15'], reportNotReproduced: true, severity: 'trivial',
     title: 'Delay Alerts: affected shipments and their alerts',
     signature: /^rows that list the same alert more than once/,
@@ -440,7 +417,7 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-098', recordedOn: '2026-12-02', modules: ['NCRs'], scenarioIds: ['NPE-GAP-02'], reportNotReproduced: true,
     title: '"Reject and return" does not add to Required',
     signature: /the replacement line is counted on top \(gap 2\)/,
-    summary: 'NCRs: after "Reject and return" of 2 units the submittal\'s "Pieces required" went from 20028 to 20030 – the replacement line is added on top instead of replacing the returned quantity (dev review gap 2). User 2 Dec 2026: this is an issue, to be highlighted separately.' },
+    summary: 'NCRs: after "Reject and return" of 2 units the submittal\'s "Pieces required" went from 20028 to 20030 – the replacement line is added on top instead of replacing the returned quantity (review gap 2). User 2 Dec 2026: this is an issue, to be highlighted separately.' },
   { id: 'SCP-DEF-099', recordedOn: '2026-12-02', modules: ['Loads'], scenarioIds: ['NPE-REG-19'], reportNotReproduced: true,
     title: 'Load numbers stay unique after a delete',
     signature: /^A deleted load number was reused for the next load/,
@@ -472,16 +449,16 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-107', recordedOn: '2026-12-02', modules: ['First Delivery Inspections'], scenarioIds: ['T548-18'], reportNotReproduced: true,
     title: 'Non-inspector user can view FDI but not modify',
     signature: /^(actions that modify an inspection|FDI configuration actions offered to the user)/,
-    summary: 'Rule (user, 2 Dec 2026): inspectors are assigned per material in FDI Configuration › "Add Inspector"; every other project user except the Project Admin can view the FDI records but not modify them. Seen 2 Dec 2026: the Supplier test account (not an inspector – the Inspectors list has one entry – and not a Project Admin) is offered "Self Assign" on the inspection rows, and opening /first-delivery-inspection-config by URL offers the FDI Settings "Save".' },
-  // ---------- NPE investigations of 2 Dec 2026 (user: "need to check / investigate"): reproduced on the 2 Dec release ----------
+    summary: 'Rule: inspectors are assigned per material in FDI Configuration › "Add Inspector"; every other project user except the Project Admin can view the FDI records but not modify them. Seen 2 Dec 2026: the Supplier test account (not an inspector – the Inspectors list has one entry – and not a Project Admin) is offered "Self Assign" on the inspection rows, and opening /first-delivery-inspection-config by URL offers the FDI Settings "Save".' },
+  // ---------- Loads investigations, reproduced on the 2 Dec 2026 release ----------
   { id: 'SCP-DEF-110', recordedOn: '2026-12-02', modules: ['Loads'], scenarioIds: ['NPE-GAP-04'], reportNotReproduced: true, confirmation: 'pending',
     title: '"Log delivery" on a component that is on an open load is refused or warned',
     signature: /accepted 1 piece on the component while LD-\d+ is open, without a warning \(gap 4\)/,
-    summary: 'PENDING CONFIRMATION. Procurement Log › component on an open load › "Log delivery" of 1 piece is accepted with no warning (2 Dec 2026, LD-0025): the same goods can be counted twice (dev review gap 4).' },
+    summary: 'PENDING CONFIRMATION. Procurement Log › component on an open load › "Log delivery" of 1 piece is accepted with no warning (2 Dec 2026, LD-0025): the same goods can be counted twice (review gap 4).' },
   { id: 'SCP-DEF-111', recordedOn: '2026-12-02', modules: ['Loads'], scenarioIds: ['NPE-GAP-13'], reportNotReproduced: true, confirmation: 'pending',
     title: 'The load receipt shows on the component with its received, good and damaged quantities and a GRN',
     signature: /the receipt and the GRN use different quantities \(gap 13\)/,
-    summary: 'PENDING CONFIRMATION. Receiving 2 of 3 on a load (1 damaged) shows received 3 / good 1 / damaged 1 on the component (2 Dec 2026, RCV-000346): the receipt and the GRN use different quantities (dev review gap 13).' },
+    summary: 'PENDING CONFIRMATION. Receiving 2 of 3 on a load (1 damaged) shows received 3 / good 1 / damaged 1 on the component (2 Dec 2026, RCV-000346): the receipt and the GRN use different quantities (review gap 13).' },
   { id: 'SCP-DEF-112', recordedOn: '2026-12-02', modules: ['Loads'], scenarioIds: ['NPE-REG-04'], reportNotReproduced: true, confirmation: 'pending',
     title: 'Open line quantity falls by the good units received',
     signature: /^open line falls by the good units received/,
@@ -490,32 +467,32 @@ const KNOWN_DEFECTS = [
     title: 'Build load guards: empty load, quantity above what is left, one CSI division',
     signature: /^quantity above what is left is not accepted/,
     summary: 'PENDING CONFIRMATION. Build load › a quantity above "of N left" (typed 19983, left 19978) keeps Save enabled (2 Dec 2026): a load can be built for more than is left.' },
-  // ---------- Dev team answers of 2 Dec 2026 (Q47–Q54) ----------
+  // ---------- NCR and FDI findings ----------
   { id: 'SCP-DEF-114', recordedOn: '2026-12-02', modules: ['NCRs'], scenarioIds: ['NPE-REG-08'], reportNotReproduced: true,
     title: 'Passed re-inspection leaves the NCR without "Close NCR"',
     signature: /^Re-inspection passed but "Close NCR" is not offered/,
-    summary: 'Confirmed by the dev team (Q54, 2 Dec 2026): on a passed re-inspection (Accepted + Matches = Yes) the backend sets reinspection_passed = true but leaves the status "reinspection" (spade_exceptions.py:445-452); "Close NCR" shows only for "in_progress" (NcrLog.tsx:137), so the NCR cannot be closed in the UI. Workaround: POST /api/ncrs/<id>/close/ as a Project Admin. Fix: set the status back to in_progress on a pass, or let the button also accept reinspection.' },
+    summary: 'Confirmed behaviour: on a passed re-inspection (Accepted + Matches = Yes) the backend sets reinspection_passed = true but leaves the status "reinspection" (spade_exceptions.py:445-452); "Close NCR" shows only for "in_progress" (NcrLog.tsx:137), so the NCR cannot be closed in the UI. Workaround: POST /api/ncrs/<id>/close/ as a Project Admin. Fix: set the status back to in_progress on a pass, or let the button also accept reinspection.' },
   { id: 'SCP-DEF-115', recordedOn: '2026-12-02', modules: ['First Delivery Inspections'], scenarioIds: ['PM-REG-FDI-50'], reportNotReproduced: true, confirmation: 'pending',
     title: 'FDI question bank is scoped to the organisation',
     signature: /organisations other than the user's own/,
-    summary: 'PENDING CONFIRMATION. Raised by the dev team (Q48, 2 Dec 2026, from the code): the router default GET /api/master_fdi_question/ (and /<id>/) has no permission or organisation filter, so any signed-in user would see every organisation\'s FDI questions. Reproduced 2 Dec 2026 by PM-REG-FDI-50: the Supplier account (not an admin) got 377 questions from 3 organisations (its own has 262); the project-scoped list_questions is correct.' },
+    summary: 'PENDING CONFIRMATION. Found in code review: the router default GET /api/master_fdi_question/ (and /<id>/) has no permission or organisation filter, so any signed-in user would see every organisation\'s FDI questions. Reproduced 2 Dec 2026 by PM-REG-FDI-50: the Supplier account (not an admin) got 377 questions from 3 organisations (its own has 262); the project-scoped list_questions is correct.' },
   { id: 'SCP-DEF-116', recordedOn: '2026-12-02', modules: ['Reference Data'], scenarioIds: ['PM-REG-REF-06', 'PM-REG-REF-07', 'PM-REG-REF-08', 'PM-REG-REF-23'], reportNotReproduced: true, confirmation: 'pending',
     title: 'Common Utilities: a new utility can be added',
     signature: /^(Form closes \(no message\)|Created \(no message\)|Currency options contain Curr PMR2-|Not available: the run utility was not added)/,
-    summary: 'PENDING CONFIRMATION. Project Management › Common Utilities › "Add Common Util" (name + type currency_type) is refused on staging since the 2 Dec release: POST /api/utils/?project_id= → 405 "This operation is not available." (shown as a toast; the form stays open). Edit / delete / currency-option checks (REF-07, 08, 23) follow from it. Passed on 28 Nov. The same 405 refuses PATCH /api/epd/<id>/ – staging may block some write operations on purpose; needs the team to say.' },
-  // ---------- Triage of the 2–3 Dec 2026 full regression (run 20:11 IST 2 Dec → 04:18 IST 3 Dec) ----------
+    summary: 'PENDING CONFIRMATION. Project Management › Common Utilities › "Add Common Util" (name + type currency_type) is refused on staging since the 2 Dec release: POST /api/utils/?project_id= → 405 "This operation is not available." (shown as a toast; the form stays open). Edit / delete / currency-option checks (REF-07, 08, 23) follow from it. Passed on 28 Nov. The same 405 refuses PATCH /api/epd/<id>/ – staging may block some write operations on purpose; to be confirmed.' },
+  // ---------- Full regression findings ----------
   { id: 'SCP-DEF-117', recordedOn: '2026-12-03', modules: ['Loads'], scenarioIds: ['LD-REG-01'], reportNotReproduced: true, confirmation: 'pending', severity: 'minor',
     title: 'All Loads "Upcoming" week starts on the project\'s today',
     signature: /^week starts today/,
     summary: 'PENDING CONFIRMATION. MINOR. Loads › All Loads (Upcoming) at 02:10 IST on 3 Dec 2026 showed "Week of 02/12/2026 – 08/12/2026": the week starts on the UTC date, so between 00:00 and 05:30 IST it starts a day early (project time is IST, rule: dates follow project time – see NPE-REG-12). Passes during the IST day.' },
   { id: 'SCP-DEF-118', recordedOn: '2026-12-03', modules: ['Loads'], scenarioIds: ['NPE-GAP-08'], reportNotReproduced: true, confirmation: 'pending',
-    title: 'Only the GC resolves or raises an NCR on load discrepancies (dev review gap 8)',
+    title: 'Only the GC resolves or raises an NCR on load discrepancies (review gap 8)',
     signature: /^The Subcontractor can act on the discrepancies of LD-\d+/,
-    summary: 'PENDING CONFIRMATION. Loads › Discrepancies, signed in as the Subcontractor test account: the discrepancies of LD-0029 (Short delivery, Damaged) offer "Raise NCR" (3 Dec 2026). Dev review gap 8 says resolving and raising an NCR on a load\'s discrepancies is for the GC only.' },
+    summary: 'PENDING CONFIRMATION. Loads › Discrepancies, signed in as the Subcontractor test account: the discrepancies of LD-0029 (Short delivery, Damaged) offer "Raise NCR" (3 Dec 2026). Review gap 8 states resolving and raising an NCR on a load\'s discrepancies is for the GC only.' },
   { id: 'SCP-DEF-109', recordedOn: '2026-12-02', modules: ['Inventory'], scenarioIds: ['INV-REG-06'], reportNotReproduced: true, confirmation: 'pending',
     title: 'Incoming beyond the scheduled quantity rejected',
     signature: /^Incoming beyond the scheduled quantity is accepted/,
-    summary: 'PENDING CONFIRMATION. Inventory tab › Add stock (unplanned) on a schedule line accepts any quantity (2 Dec 2026: 999,999 items accepted on NeuralRays_Demo, reversed with a Loss). The test case expects a rejection; the upload template says incoming above the required quantity "is recorded and raised as an over delivery". Needs the team to say which is right.' },
+    summary: 'PENDING CONFIRMATION. Inventory tab › Add stock (unplanned) on a schedule line accepts any quantity (2 Dec 2026: 999,999 items accepted on NeuralRays_Demo, reversed with a Loss). The test case expects a rejection; the upload template says incoming above the required quantity "is recorded and raised as an over delivery". To be confirmed which is right.' },
   { id: 'SCP-DEF-108', recordedOn: '2026-12-02', modules: ['TOV Analytics'], scenarioIds: ['TV-REG-08'], reportNotReproduced: true,
     title: 'Invoiced Orders and Outflow: search and date range filter the rows',
     signature: /^Search "PLR" does not filter/,
@@ -523,12 +500,12 @@ const KNOWN_DEFECTS = [
   { id: 'SCP-DEF-106', recordedOn: '2026-12-02', modules: ['First Delivery Inspections'], scenarioIds: ['PM-REG-FDI-05m'], reportNotReproduced: true,
     title: 'Empty Spec Section No → exact message',
     signature: /^Submittal created with "Skip For Now" \(no Spec Section No\) is treated as having one/,
-    summary: 'A submittal created with "Skip For Now" on "Spec selection no." (allowed – user 2 Dec 2026) is saved with Spec Section No "Pending"; its First Delivery Inspection form (Provide Link to Submittal Spec Documents on) shows "No documents linked for this Spec Section No." instead of "No Spec Section No provided in submittal." (IR-AC-14). Seen 2 Dec 2026 on FDS2612020718-NOSPEC / Fdi Nospec 2612020718.' },
+    summary: 'A submittal created with "Skip For Now" on "Spec selection no." (allowed) is saved with Spec Section No "Pending"; its First Delivery Inspection form (Provide Link to Submittal Spec Documents on) shows "No documents linked for this Spec Section No." instead of "No Spec Section No provided in submittal." (IR-AC-14). Seen 2 Dec 2026 on FDS2612020718-NOSPEC / Fdi Nospec 2612020718.' },
 ];
 
 
-// Label for reports: "SCP-DEF-053 (pending confirmation)" for entries whose expected behaviour the client/team has not
-// confirmed yet, so a demo audience can tell them apart from agreed defects. Unknown IDs are returned unchanged.
+// Label for reports: "SCP-DEF-053 (pending confirmation)" for entries whose expected behaviour is not confirmed yet,
+// so readers can tell them apart from confirmed defects. Unknown IDs are returned unchanged.
 const defectLabel = id => {
   const defect = KNOWN_DEFECTS.find(entry => entry.id === id);
   return defect && defect.confirmation === 'pending' ? `${id} (pending confirmation)` : id;

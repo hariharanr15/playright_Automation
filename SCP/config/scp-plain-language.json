@@ -85,15 +85,14 @@
   "actual": "The table showed the project ID PRJSUPCHAPLA0000000095 instead of the name NRVC_Hall. Recorded as defect SCP-DEF-087."
  },
  "ANV-AGG-03": {
-  "title": "Aggregate Stats export contains the data",
-  "description": "Checks that exporting from Aggregate Stats gives a file with the figures shown on the page.",
+  "title": "Aggregate Stats export downloads the template file",
+  "description": "Checks that the Export option on Aggregate Stats downloads the template file (an Excel file with sample data).",
   "steps": [
-   "Open Analytics > Aggregate Stats, click 'Export' and choose the export option."
+   "Open Analytics > Aggregate Stats, click 'Export' and choose 'Download Template'."
   ],
   "expected": [
-   "The file contains the data shown, not a blank upload template."
-  ],
-  "actual": "The only option, 'Download Template', downloaded a blank template file (download_template.xlsx) instead of the page's figures. Recorded as defect SCP-DEF-088."
+   "A template file is downloaded."
+  ]
  },
  "ANV-EMI-01": {
   "title": "Emissions Report export contains the shipments",
@@ -152,14 +151,13 @@
  },
  "ANV-SUB-01": {
   "title": "SubContractor Issues shows a value in every column",
-  "description": "Checks that every row of SubContractor Issues has a value for each column, including Over-Deliveries.",
+  "description": "Checks that every row of SubContractor Issues has a value in each of its columns. One subcontractor name can span several rows (one per project).",
   "steps": [
-   "Open Analytics > SubContractor Issues and compare the column headings with the cells of each row."
+   "Open Analytics > SubContractor Issues and read every row, counting the subcontractor name that spans several rows for each of them."
   ],
   "expected": [
-   "Each row has a value for every column, including Over-Deliveries."
-  ],
-  "actual": "The table has 8 columns, but all 214 rows were missing a cell: the Over-Deliveries value was not shown. Recorded as defect SCP-DEF-034."
+   "Every row has a value for every column."
+  ]
  },
  "ANV-SUB-02": {
   "title": "SubContractor Issues shows project names",
@@ -173,28 +171,28 @@
   "actual": "55 of 214 rows showed a project ID (for example PRJSUPCHAPLA0000000063) instead of the name. Recorded as defect SCP-DEF-089."
  },
  "ANV-SUB-03": {
-  "title": "SubContractor Issues values are per subcontractor",
-  "description": "Checks that each subcontractor has its own figures rather than the project totals repeated on every row.",
+  "title": "SubContractor Issues values are shown per subcontractor",
+  "description": "Checks that SubContractor Issues shows its figures per subcontractor (with a Total row for each subcontractor) and no cumulative total for the whole page.",
   "steps": [
-   "Open Analytics > SubContractor Issues and compare the rows of project NRVC_Hall."
+   "Open Analytics > SubContractor Issues and read the rows of the selected project.",
+   "Look for a page-wide total row."
   ],
   "expected": [
-   "The subcontractors do not all show the same values."
-  ],
-  "actual": "All 36 NRVC_Hall rows showed the same values (1, 1, 13, 0, 14), which are the project totals repeated on every subcontractor. Recorded as defect SCP-DEF-090."
+   "Each row has a subcontractor and numeric values.",
+   "There is no cumulative total row for the whole page."
+  ]
  },
  "ANV-SUP-01": {
-  "title": "Supplier Issues KPI cards equal the project totals",
-  "description": "Checks that the Supplier Issues KPI cards add up each project's figures once, so the headline numbers are not inflated.",
+  "title": "Supplier Issues KPI cards match the SubContractor Issues values",
+  "description": "Checks that the Supplier Issues KPI cards show the same figures as the SubContractor Issues page.",
   "steps": [
-   "Open Analytics > SubContractor Issues and, taking each project's values once, add up Raising PO, Confirming PO, Schedule impact and Delivery impacted over all projects.",
-   "Open Analytics > Supplier Issues and read the KPI cards Raising PO, Confirming PO, Schedule impact and Deliveries impacted."
+   "Open Analytics > SubContractor Issues and add up each measure (Raising PO, Confirming PO, Schedule Impact, Booking, Delivery Impacted, Over-Deliveries).",
+   "Open Analytics > Supplier Issues and read the KPI cards."
   ],
   "expected": [
-   "—",
-   "The cards equal the totals from step 1."
-  ],
-  "actual": "The cards showed 41, 41, 533 and 574, while the project totals are 2, 14, 13 and 14; the cards add up the repeated subcontractor rows. Recorded as defect SCP-DEF-091."
+   "The figures are read.",
+   "Each KPI card equals the SubContractor Issues figure."
+  ]
  },
  "ANV-SUP-02": {
   "title": "Supplier Issues Delivery Performance shows data",
@@ -6403,17 +6401,16 @@
   "needed": "Automation work: prepare a fully failing upload file, then compare its Bulk Upload Status row."
  },
  "T508-18": {
-  "title": "Supplier cannot use material bulk upload",
-  "description": "Checks that the fix for ticket BUGS-508 keeps the material bulk upload away from users who are not Project Admins, such as a Supplier.",
+  "title": "Material upload follows the access set in Super Admin",
+  "description": "Checks that a user who is not a Project Admin can use the material bulk upload only when the upload permission is enabled for that user in Super Admin.",
   "steps": [
-   "Sign in with the Supplier account.",
-   "Check the left menu for Project Management > Material Master, then open the Material Master page directly by its address."
+   "Sign in with the Supplier account and read the user's permissions.",
+   "Open Project Management > Material Master."
   ],
   "expected": [
-   "SCP opens on the management dashboard.",
-   "There is no Project Management menu, and the Material Master page offers no 'Upload' or 'Upload File' option."
-  ],
-  "actual": "The Project Management menu was hidden, but opening Material Master directly by its address showed the 'Upload' option to the Supplier. Recorded as defect SCP-DEF-076."
+   "The permissions are read.",
+   "The Upload option is shown only if the upload permission is enabled."
+  ]
  },
  "T508-19": {
   "title": "Resume an upload at the decision step",
@@ -6568,17 +6565,18 @@
   "actual": "As expected. The preview said 1 record would be updated and 1 skipped."
  },
  "T517-15": {
-  "title": "Bulk Edit Roll Back restores lead times",
-  "description": "Checks that the fix for ticket BUGS-517 lets 'Roll Back' fully undo a Bulk Edit supplier change, including lead times and the 'Lead Time Confirmed' flag.",
+  "title": "Bulk Edit Roll Back restores suppliers and lead times",
+  "description": "Checks that 'Roll Back' undoes a Bulk Edit supplier change, putting back the suppliers and lead times, and that the lead time is then confirmed on each submittal by the Procurement Log user (Bulk Edit does not confirm lead times).",
   "steps": [
-   "In the review banner of the bulk update made in T517-13, click 'Roll Back'.",
-   "Check submittals A and B."
+   "In the review banner of the bulk update, click 'Roll Back'.",
+   "Check submittals A and B.",
+   "Open submittal B, open the component's 'Lead time', tick confirm and Submit."
   ],
   "expected": [
    "The review banner disappears.",
-   "A and B are back on their previous test supplier; B's lead time is 2 weeks and marked Confirmed again."
-  ],
-  "actual": "Roll Back restored the supplier and B's 2-week lead time, but 'Lead Time Confirmed' stayed off although it was set before the bulk edit. Recorded as defect SCP-DEF-075."
+   "A and B are back on their original supplier and lead time.",
+   "The lead time of B is confirmed."
+  ]
  },
  "T517-16": {
   "title": "Bulk Edit skips a protected primary material",

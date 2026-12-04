@@ -21,3 +21,6 @@ reports/*
 auth/*.json
 
 *.log
+
+# Project schedule files used by the XER Import cases (client data, kept locally)
+test-data/xer/
